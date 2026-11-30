@@ -571,6 +571,15 @@ fun NanoMuseHome(
                                 HomeTab.FEED -> FeedTab(
                                     header = header,
                                     onDiscuss = { discussPost(it) },
+                                    onDiscussHermes = { post ->
+                                        val prompt = "Bahas lebih lanjut tentang Feed ini: \"${post.title}\"\n\n${post.body}"
+                                        io.github.nanomuse.server.HermesServerStore.sendMessage(
+                                            hermesState.activeThread,
+                                            prompt,
+                                            language = java.util.Locale.getDefault().toLanguageTag(),
+                                        )
+                                        tab = HomeTab.CHAT
+                                    },
                                     onEditRoutine = { navController.safeNavigate(Routes.scheduledTaskEdit(it)) },
                                     bottomInset = bottom,
                                 )

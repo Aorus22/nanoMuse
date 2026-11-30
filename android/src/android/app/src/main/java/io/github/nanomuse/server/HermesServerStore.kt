@@ -30,6 +30,11 @@ data class HermesServerState(
     val pendingApprovals: List<HermesTimelineEvent.Approval> = emptyList(),
     val activityTools: List<HermesActivityToolCall> = emptyList(),
     val activityTurns: List<HermesActivityTurn> = emptyList(),
+    val feedPosts: List<HermesFeedPost> = emptyList(),
+    val feedInstructions: String = "",
+    val feedDaily: Boolean = true,
+    val feedTime: String = "08:00",
+    val refreshingFeed: Boolean = false,
     val reminders: List<HermesReminderItem> = emptyList(),
     val memories: List<HermesMemoryItem> = emptyList(),
     val loadingProfileData: Boolean = false,
@@ -443,6 +448,9 @@ object HermesServerStore {
                         loadThreadEvents(active)
                     }
                 }
+                if (frame.optString("kind") == "feed_posts") {
+                    refreshFeed()
+                }
             }
         })
         refreshState()
@@ -655,6 +663,95 @@ object HermesServerStore {
                     loadingProfileData = false,
                 )
             }
+        }
+    }
+
+    fun refreshFeed() {
+        val ctx = appContext ?: return
+        if (!HermesServerConfig.current(ctx).isConfigured) return
+        scope.launch {
+            runCatching { client.feedPosts() }
+                .onSuccess { snap ->
+                    _state.update { st ->
+                        st.copy(
+                            feedPosts = snap.posts,
+                            feedInstructions = snap.instructions,
+                            feedDaily = snap.daily,
+                            feedTime = snap.time,
+                        )
+                    }
+                }
+        }
+    }
+
+    fun triggerWriteFeedNow() {
+        val ctx = appContext ?: return
+        if (!HermesServerConfig.current(ctx).isConfigured) return
+        _state.update { it.copy(refreshingFeed = true, error = null) }
+        scope.launch {
+            runCatching { client.refreshFeedPosts() }
+                .onSuccess { snap ->
+                    _state.update { st ->
+                        st.copy(
+                            feedPosts = snap.posts,
+                            feedInstructions = snap.instructions,
+                            feedDaily = snap.daily,
+                            feedTime = snap.time,
+                            refreshingFeed = false,
+                            error = snap.error.ifBlank { null },
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _state.update { it.copy(refreshingFeed = false, error = err.message) }
+                }
+        }
+    }
+
+    fun saveFeedInstructions(instructions: String, daily: Boolean, time: String) {
+        val ctx = appContext ?: return
+        if (!HermesServerConfig.current(ctx).isConfigured) return
+        scope.launch {
+            runCatching { client.updateFeedInstructions(instructions = instructions, daily = daily, time = time) }
+                .onSuccess { snap ->
+                    _state.update { st ->
+                        st.copy(
+                            feedPosts = snap.posts,
+                            feedInstructions = snap.instructions,
+                            feedDaily = snap.daily,
+                            feedTime = snap.time,
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _state.update { it.copy(error = err.message) }
+                }
+        }
+    }
+
+    fun toggleFeedLike(postId: String) {
+        scope.launch {
+            runCatching { client.toggleFeedLike(postId) }
+                .onSuccess { updated ->
+                    if (updated != null) {
+                        _state.update { st ->
+                            st.copy(feedPosts = st.feedPosts.map { if (it.id == updated.id) updated else it })
+                        }
+                    }
+                }
+        }
+    }
+
+    fun deleteFeedPost(postId: String) {
+        scope.launch {
+            runCatching { client.deleteFeedPost(postId) }
+                .onSuccess { ok ->
+                    if (ok) {
+                        _state.update { st ->
+                            st.copy(feedPosts = st.feedPosts.filterNot { it.id == postId })
+                        }
+                    }
+                }
         }
     }
 

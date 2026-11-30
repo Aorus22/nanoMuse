@@ -100,9 +100,19 @@ private val likeRed = Color(0xFFE0245E)
 fun FeedTab(
     header: @Composable () -> Unit,
     onDiscuss: (FeedPost) -> Unit,
+    onDiscussHermes: (io.github.nanomuse.server.HermesFeedPost) -> Unit = {},
     onEditRoutine: (String) -> Unit,
     bottomInset: Dp = 0.dp,
 ) {
+    val directCfg by io.github.nanomuse.server.HermesServerConfig.snapshot.collectAsState()
+    if (directCfg.enabled) {
+        HermesFeedTab(
+            header = header,
+            onDiscuss = onDiscussHermes,
+            bottomInset = bottomInset,
+        )
+        return
+    }
     val context = LocalContext.current
     val posts by FeedStore.posts.collectAsState()
     val introAck by FeedFlow.introAcknowledged.collectAsState()
@@ -552,3 +562,305 @@ private fun defaultEmoji(type: String): String = when (type) {
     "memory" -> "🧠"
     else -> "📝"
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HermesFeedTab(
+    header: @Composable () -> Unit,
+    onDiscuss: (io.github.nanomuse.server.HermesFeedPost) -> Unit,
+    bottomInset: Dp,
+) {
+    val context = LocalContext.current
+    val hermesState by io.github.nanomuse.server.HermesServerStore.state.collectAsState()
+    val settingsOpen by FeedUi.settingsOpen.collectAsState()
+    var infoPost by remember { mutableStateOf<io.github.nanomuse.server.HermesFeedPost?>(null) }
+
+    LaunchedEffect(Unit) {
+        io.github.nanomuse.server.HermesServerStore.ensureConnected(context)
+        io.github.nanomuse.server.HermesServerStore.refreshFeed()
+    }
+
+    val posts = hermesState.feedPosts
+    val days = remember(posts) {
+        posts.groupBy { p ->
+            val ms = parseFeedIsoMillis(p.createdAt) ?: System.currentTimeMillis()
+            SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date(ms))
+        }.toList()
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().background(MuseTones.canvas),
+        contentPadding = PaddingValues(bottom = 28.dp + bottomInset),
+    ) {
+        item(key = "header") { header() }
+
+        if (days.isEmpty()) {
+            item(key = "today-title") { DayTitle(dayLabel(todayKey(), System.currentTimeMillis())) }
+            item(key = "empty") {
+                EmptyState(
+                    generating = hermesState.refreshingFeed,
+                    onWriteNow = { io.github.nanomuse.server.HermesServerStore.triggerWriteFeedNow() },
+                )
+            }
+        } else {
+            days.forEachIndexed { idx, (day, dayPosts) ->
+                val firstMs = parseFeedIsoMillis(dayPosts.first().createdAt) ?: System.currentTimeMillis()
+                item(key = "day-$day") { DayTitle(dayLabel(day, firstMs)) }
+                if (idx == 0 && hermesState.refreshingFeed) {
+                    item(key = "generating") { GeneratingCard() }
+                }
+                items(dayPosts, key = { it.id }) { post ->
+                    HermesFeedPostCard(
+                        post = post,
+                        onLike = { io.github.nanomuse.server.HermesServerStore.toggleFeedLike(post.id) },
+                        onDiscuss = { onDiscuss(post) },
+                        onInfo = { infoPost = post },
+                    )
+                }
+            }
+        }
+    }
+
+    if (settingsOpen) {
+        HermesFeedSettingsSheet(
+            initialInstructions = hermesState.feedInstructions,
+            initialDaily = hermesState.feedDaily,
+            initialTime = hermesState.feedTime,
+            refreshing = hermesState.refreshingFeed,
+            onSave = { ins, daily, time ->
+                io.github.nanomuse.server.HermesServerStore.saveFeedInstructions(ins, daily, time)
+                FeedUi.settingsOpen.value = false
+            },
+            onWriteNow = {
+                io.github.nanomuse.server.HermesServerStore.triggerWriteFeedNow()
+                FeedUi.settingsOpen.value = false
+            },
+            onDismiss = { FeedUi.settingsOpen.value = false },
+        )
+    }
+
+    infoPost?.let { post ->
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val ms = parseFeedIsoMillis(post.createdAt) ?: System.currentTimeMillis()
+        ModalBottomSheet(
+            onDismissRequest = { infoPost = null },
+            sheetState = sheetState,
+            containerColor = ChatColors.background,
+        ) {
+            Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 28.dp)) {
+                Text(post.title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                Spacer(Modifier.height(12.dp))
+                InfoRow(stringResource(R.string.nm_feed_info_type), post.category)
+                InfoRow(stringResource(R.string.nm_feed_info_written), DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(ms)))
+                if (post.sourceChannel.isNotBlank()) InfoRow(stringResource(R.string.nm_feed_info_source), post.sourceChannel)
+                if (post.sourcePrompt.isNotBlank()) InfoRow("Prompt", post.sourcePrompt)
+                Spacer(Modifier.height(16.dp))
+                TextButton(onClick = {
+                    io.github.nanomuse.server.HermesServerStore.deleteFeedPost(post.id)
+                    infoPost = null
+                }) {
+                    Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.nm_feed_delete), color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HermesFeedPostCard(
+    post: io.github.nanomuse.server.HermesFeedPost,
+    onLike: () -> Unit,
+    onDiscuss: () -> Unit,
+    onInfo: () -> Unit,
+) {
+    FeedCard {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MuseTones.fill,
+                ) {
+                    Text(
+                        text = post.category.replaceFirstChar { it.uppercase() },
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = ChatColors.secondaryText,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+                if (post.tags.isNotEmpty()) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = post.tags.take(3).joinToString(" · "),
+                        fontSize = 11.5.sp,
+                        color = ChatColors.secondaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = post.title,
+                fontSize = 17.sp,
+                lineHeight = 22.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (post.body.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                MarkdownText(markdown = post.body)
+            }
+            Spacer(Modifier.height(14.dp))
+            HorizontalDivider(color = MuseTones.hairline)
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clickable(onClick = onLike)
+                        .padding(vertical = 4.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = if (post.liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                        contentDescription = null,
+                        tint = if (post.liked) likeRed else ChatColors.secondaryText,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .clickable(onClick = onDiscuss)
+                        .padding(vertical = 4.dp, horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ChatBubbleOutline,
+                        contentDescription = null,
+                        tint = ChatColors.secondaryText,
+                        modifier = Modifier.size(17.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.nm_feed_discuss),
+                        fontSize = 13.5.sp,
+                        color = ChatColors.secondaryText,
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .clickable(onClick = onInfo)
+                        .padding(vertical = 4.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Info,
+                        contentDescription = null,
+                        tint = ChatColors.secondaryText,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HermesFeedSettingsSheet(
+    initialInstructions: String,
+    initialDaily: Boolean,
+    initialTime: String,
+    refreshing: Boolean,
+    onSave: (String, Boolean, String) -> Unit,
+    onWriteNow: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var instructions by remember(initialInstructions) { mutableStateOf(initialInstructions) }
+    var daily by remember(initialDaily) { mutableStateOf(initialDaily) }
+    var time by remember(initialTime) { mutableStateOf(initialTime) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = ChatColors.background,
+    ) {
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+            Text(
+                text = "Hermes Feed",
+                fontSize = 19.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = instructions,
+                onValueChange = { instructions = it },
+                label = { Text("Feed instructions") },
+                minLines = 3,
+                maxLines = 6,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Briefing harian",
+                    fontSize = 15.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(checked = daily, onCheckedChange = { daily = it })
+            }
+            if (daily) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = time,
+                    onValueChange = { time = it },
+                    label = { Text("Jam (HH:MM)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(
+                    onClick = { onSave(instructions, daily, time.ifBlank { "08:00" }) },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Simpan")
+                }
+                Button(
+                    onClick = onWriteNow,
+                    enabled = !refreshing,
+                    colors = ButtonDefaults.buttonColors(containerColor = MuseTones.action),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    if (refreshing) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                    } else {
+                        Text("Write now")
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun parseFeedIsoMillis(ts: String?): Long? {
+    if (ts.isNullOrBlank()) return null
+    return runCatching { java.time.Instant.parse(ts).toEpochMilli() }.getOrNull()
+}
+

@@ -147,6 +147,37 @@ class HermesServerClient(
         HermesMemoryItem.listFromJson(getJsonArray("/api/memory"))
     }
 
+    suspend fun feedPosts(): HermesFeedPostsSnapshot = withContext(Dispatchers.IO) {
+        HermesFeedPostsSnapshot.fromJson(getJson("/api/feed/posts"))
+    }
+
+    suspend fun updateFeedInstructions(
+        instructions: String? = null,
+        daily: Boolean? = null,
+        time: String? = null,
+    ): HermesFeedPostsSnapshot = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            if (instructions != null) put("instructions", instructions)
+            if (daily != null) put("daily", daily)
+            if (time != null) put("time", time)
+        }
+        HermesFeedPostsSnapshot.fromJson(requestJson("PUT", "/api/feed/instructions", body))
+    }
+
+    suspend fun refreshFeedPosts(): HermesFeedPostsSnapshot = withContext(Dispatchers.IO) {
+        HermesFeedPostsSnapshot.fromJson(postJson("/api/feed/posts/refresh", JSONObject()))
+    }
+
+    suspend fun toggleFeedLike(postId: String): HermesFeedPost? = withContext(Dispatchers.IO) {
+        val obj = postJson("/api/feed/posts/${enc(postId)}/like", JSONObject())
+        obj.optJSONObject("post")?.let { HermesFeedPost.fromJson(it) }
+    }
+
+    suspend fun deleteFeedPost(postId: String): Boolean = withContext(Dispatchers.IO) {
+        val obj = requestJson("DELETE", "/api/feed/posts/${enc(postId)}", null)
+        obj.optBoolean("ok", true)
+    }
+
     fun connectWs(listener: WsListener): WsHandle {
         val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
             Thread(r, "hermes-ws-timer").apply { isDaemon = true }

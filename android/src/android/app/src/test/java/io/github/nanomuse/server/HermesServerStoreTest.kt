@@ -291,4 +291,31 @@ class HermesServerStoreTest {
         assertEquals(1, memories.size)
         assertEquals("MEMORY.md", memories.first().source)
     }
+
+    @Test
+    fun `feed posts snapshot parses posts and settings`() {
+        val obj = JSONObject()
+            .put("instructions", "Fokus Linux & AI")
+            .put("daily", true)
+            .put("time", "08:30")
+            .put(
+                "posts",
+                JSONArray().put(
+                    JSONObject()
+                        .put("id", "fp_123")
+                        .put("title", "Ringkasan Hermes")
+                        .put("body", "Plugin feed aktif.")
+                        .put("category", "research")
+                        .put("liked", true)
+                        .put("created_at", "2026-11-30T14:00:00Z"),
+                ),
+            )
+        val snap = HermesFeedPostsSnapshot.fromJson(obj)
+        assertEquals("Fokus Linux & AI", snap.instructions)
+        assertEquals("08:30", snap.time)
+        assertTrue(snap.daily)
+        assertEquals(1, snap.posts.size)
+        assertTrue(snap.posts.first().liked)
+        assertEquals("research", snap.posts.first().category)
+    }
 }

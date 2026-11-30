@@ -298,3 +298,24 @@ def test_state_store_recent_tool_calls_and_feed_activity(tmp_path: Path):
     assert len(act["tool_calls"]) == 1
     assert any(e["event"] == "tool_call" for e in act["entries"])
 
+
+def test_hermes_feed_posts_bridge_crud(tmp_path: Path):
+    from nanomuse.hermes_adapter.feed import HermesFeedBridge
+
+    fb = HermesFeedBridge(tmp_path)
+    p = fb.add_feed_post(title="Ringkasan Riset", body="Temuan penting hari ini.", category="research", tags=["ai"])
+    data = fb.feed_posts()
+    assert len(data["posts"]) == 1
+    assert data["posts"][0]["id"] == p["id"]
+
+    liked = fb.toggle_like(p["id"])
+    assert liked is not None and liked["liked"] is True
+
+    updated = fb.set_feed_instructions("Fokus berita Linux", daily=True, time="07:45")
+    assert updated["instructions"] == "Fokus berita Linux"
+    assert updated["time"] == "07:45"
+
+    assert fb.delete_feed_post(p["id"]) is True
+    assert fb.feed_posts()["posts"] == []
+
+

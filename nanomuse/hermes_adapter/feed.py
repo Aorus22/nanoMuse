@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -138,3 +140,187 @@ class HermesFeedBridge:
             "pending": pending_approvals,
             "ts": now_iso(),
         }
+
+    # ------------------------------------------------------------------ Curated Feed Posts (~/.hermes/feed.db)
+    @property
+    def feed_db_path(self) -> Path:
+        return self.hermes_home / "feed.db"
+
+    def _connect_feed_db(self) -> sqlite3.Connection:
+        self.feed_db_path.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(str(self.feed_db_path), timeout=5.0)
+        con.row_factory = sqlite3.Row
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute("PRAGMA synchronous=NORMAL")
+        con.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS feed_posts (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                body TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT 'summary',
+                icon TEXT NOT NULL DEFAULT 'sparkles',
+                tags_json TEXT NOT NULL DEFAULT '[]',
+                source_thread TEXT NOT NULL DEFAULT '',
+                source_prompt TEXT NOT NULL DEFAULT '',
+                source_channel TEXT NOT NULL DEFAULT 'hermes',
+                liked INTEGER NOT NULL DEFAULT 0,
+                archived INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS feed_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            """
+        )
+        return con
+
+    @staticmethod
+    def _row_to_post(row: sqlite3.Row) -> dict[str, Any]:
+        try:
+            tags = json.loads(row["tags_json"] or "[]")
+            if not isinstance(tags, list):
+                tags = []
+        except json.JSONDecodeError:
+            tags = []
+        created = str(row["created_at"] or "")
+        return {
+            "id": str(row["id"]),
+            "title": str(row["title"]),
+            "body": str(row["body"]),
+            "category": str(row["category"] or "summary"),
+            "icon": str(row["icon"] or "sparkles"),
+            "tags": [str(t) for t in tags],
+            "source_thread": str(row["source_thread"] or ""),
+            "source_prompt": str(row["source_prompt"] or ""),
+            "source_channel": str(row["source_channel"] or "hermes"),
+            "liked": bool(row["liked"]),
+            "ts": created,
+            "created_at": created,
+        }
+
+    def feed_posts(self, limit: int = 60) -> dict[str, Any]:
+        con = self._connect_feed_db()
+        try:
+            rows = con.execute(
+                "SELECT * FROM feed_posts WHERE archived = 0 ORDER BY created_at DESC LIMIT ?",
+                (max(1, min(limit, 200)),),
+            ).fetchall()
+            posts = [self._row_to_post(r) for r in rows]
+            srows = con.execute("SELECT key, value FROM feed_settings").fetchall()
+            kv = {str(r["key"]): str(r["value"]) for r in srows}
+            return {
+                "instructions": kv.get("instructions", ""),
+                "daily": kv.get("daily", "true").lower() in ("1", "true", "yes"),
+                "time": kv.get("time", "08:00"),
+                "auto_post_mode": kv.get("auto_post_mode", "off"),
+                "generated_at": posts[0]["created_at"] if posts else None,
+                "posts": posts,
+            }
+        finally:
+            con.close()
+
+    def set_feed_instructions(
+        self,
+        text: str | None = None,
+        *,
+        daily: bool | None = None,
+        time: str | None = None,
+    ) -> dict[str, Any]:
+        ts = now_iso()
+        updates: dict[str, str] = {}
+        if text is not None:
+            updates["instructions"] = text.strip()[:2000]
+        if daily is not None:
+            updates["daily"] = "true" if daily else "false"
+        if time is not None:
+            clean = time.strip()
+            parts = clean.split(":")
+            if len(parts) != 2 or not all(p.isdigit() for p in parts):
+                raise ValueError("time must be HH:MM")
+            hh, mm = int(parts[0]), int(parts[1])
+            if not (0 <= hh <= 23 and 0 <= mm <= 59):
+                raise ValueError("time must be HH:MM")
+            updates["time"] = f"{hh:02d}:{mm:02d}"
+        if updates:
+            con = self._connect_feed_db()
+            try:
+                for k, v in updates.items():
+                    con.execute(
+                        "INSERT INTO feed_settings (key, value, updated_at) VALUES (?, ?, ?) "
+                        "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                        (k, v, ts),
+                    )
+                con.commit()
+            finally:
+                con.close()
+        return self.feed_posts()
+
+    def toggle_like(self, post_id: str) -> dict[str, Any] | None:
+        con = self._connect_feed_db()
+        try:
+            row = con.execute(
+                "SELECT * FROM feed_posts WHERE id = ? AND archived = 0",
+                (post_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            new_val = 0 if row["liked"] else 1
+            con.execute("UPDATE feed_posts SET liked = ? WHERE id = ?", (new_val, post_id))
+            con.commit()
+            updated = con.execute("SELECT * FROM feed_posts WHERE id = ?", (post_id,)).fetchone()
+            return self._row_to_post(updated)
+        finally:
+            con.close()
+
+    def delete_feed_post(self, post_id: str) -> bool:
+        con = self._connect_feed_db()
+        try:
+            cur = con.execute(
+                "UPDATE feed_posts SET archived = 1 WHERE id = ? AND archived = 0",
+                (post_id,),
+            )
+            con.commit()
+            return cur.rowcount > 0
+        finally:
+            con.close()
+
+    def add_feed_post(
+        self,
+        *,
+        title: str,
+        body: str,
+        category: str = "summary",
+        tags: list[str] | None = None,
+        source_prompt: str = "",
+        source_channel: str = "hermes",
+    ) -> dict[str, Any]:
+        pid = f"fp_{uuid.uuid4().hex[:12]}"
+        ts = now_iso()
+        con = self._connect_feed_db()
+        try:
+            con.execute(
+                """
+                INSERT INTO feed_posts
+                    (id, title, body, category, icon, tags_json, source_thread, source_prompt,
+                     source_channel, liked, archived, created_at)
+                VALUES (?, ?, ?, ?, 'sparkles', ?, '', ?, ?, 0, 0, ?)
+                """,
+                (
+                    pid,
+                    title.strip()[:160],
+                    body.strip()[:4000],
+                    category.strip() or "summary",
+                    json.dumps(tags or [], ensure_ascii=False),
+                    source_prompt.strip()[:300],
+                    source_channel.strip() or "hermes",
+                    ts,
+                ),
+            )
+            con.commit()
+            row = con.execute("SELECT * FROM feed_posts WHERE id = ?", (pid,)).fetchone()
+            return self._row_to_post(row)
+        finally:
+            con.close()

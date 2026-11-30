@@ -598,3 +598,77 @@ data class HermesMemoryItem(
     }
 }
 
+data class HermesFeedPost(
+    val id: String,
+    val title: String,
+    val body: String,
+    val category: String = "summary",
+    val icon: String = "sparkles",
+    val tags: List<String> = emptyList(),
+    val sourceThread: String = "",
+    val sourcePrompt: String = "",
+    val sourceChannel: String = "hermes",
+    val liked: Boolean = false,
+    val createdAt: String = "",
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): HermesFeedPost? {
+            val id = obj.optString("id")
+            val title = obj.optString("title", "").trim()
+            val body = obj.optString("body", "").trim()
+            if (id.isBlank() || (title.isBlank() && body.isBlank())) return null
+            val tagsArr = obj.optJSONArray("tags")
+            val tags = buildList {
+                if (tagsArr != null) {
+                    for (i in 0 until tagsArr.length()) {
+                        val t = tagsArr.optString(i).trim()
+                        if (t.isNotEmpty()) add(t)
+                    }
+                }
+            }
+            return HermesFeedPost(
+                id = id,
+                title = title.ifBlank { "Feed" },
+                body = body,
+                category = obj.optString("category", "summary"),
+                icon = obj.optString("icon", "sparkles"),
+                tags = tags,
+                sourceThread = obj.optString("source_thread", ""),
+                sourcePrompt = obj.optString("source_prompt", ""),
+                sourceChannel = obj.optString("source_channel", "hermes"),
+                liked = obj.optBoolean("liked", false),
+                createdAt = obj.optString("created_at", obj.optString("ts", "")),
+            )
+        }
+
+        fun listFromJson(arr: JSONArray?): List<HermesFeedPost> {
+            if (arr == null) return emptyList()
+            return buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { fromJson(it)?.let(::add) }
+                }
+            }
+        }
+    }
+}
+
+data class HermesFeedPostsSnapshot(
+    val posts: List<HermesFeedPost> = emptyList(),
+    val instructions: String = "",
+    val daily: Boolean = true,
+    val time: String = "08:00",
+    val generatedAt: String = "",
+    val error: String = "",
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): HermesFeedPostsSnapshot = HermesFeedPostsSnapshot(
+            posts = HermesFeedPost.listFromJson(obj.optJSONArray("posts")),
+            instructions = obj.optString("instructions", ""),
+            daily = obj.optBoolean("daily", true),
+            time = obj.optString("time", "08:00").ifBlank { "08:00" },
+            generatedAt = obj.optString("generated_at", ""),
+            error = obj.optString("error", ""),
+        )
+    }
+}
+

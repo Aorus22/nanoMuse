@@ -2113,6 +2113,15 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
             raise HTTPException(404, "no such post")
         return {"ok": True}
 
+    @app.post("/api/feed/posts/{post_id}/like", dependencies=dep)
+    async def feed_like(post_id: str) -> dict[str, Any]:
+        if not hasattr(svc, "like_feed_post"):
+            raise HTTPException(404, "like not supported")
+        post = svc.like_feed_post(post_id)  # type: ignore[attr-defined]
+        if post is None:
+            raise HTTPException(404, "no such post")
+        return {"ok": True, "post": post}
+
     @app.post("/api/tick", dependencies=dep)
     async def tick() -> dict[str, Any]:
         """Run the scheduler's pass now — the phone's alarm calls this when the process was

@@ -374,6 +374,50 @@ class HermesMuseService(MuseService):
     def feed(self, limit: int = 60) -> list[dict[str, Any]]:
         return self.hermes_feed.feed(limit=limit)
 
+    def feed_posts(self) -> dict[str, Any]:
+        return self.hermes_feed.feed_posts()
+
+    def set_feed_instructions(
+        self, text: str | None = None, *, daily: bool | None = None, time: str | None = None
+    ) -> dict[str, Any]:
+        data = self.hermes_feed.set_feed_instructions(text, daily=daily, time=time)
+        self.bus.publish({"kind": "feed_posts"})
+        return data
+
+    def delete_feed_post(self, post_id: str) -> bool:
+        ok = self.hermes_feed.delete_feed_post(post_id)
+        if ok:
+            self.bus.publish({"kind": "feed_posts"})
+        return ok
+
+    def like_feed_post(self, post_id: str) -> dict[str, Any] | None:
+        post = self.hermes_feed.toggle_like(post_id)
+        if post is not None:
+            self.bus.publish({"kind": "feed_posts"})
+        return post
+
+    async def write_feed_posts(self, n: int = 3) -> dict[str, Any]:
+        instructions = self.hermes_feed.feed_posts().get("instructions") or ""
+        prompt = (
+            f"Gunakan tool muse_feed_generate_batch(count={max(1, min(n, 5))}) atau muse_feed_post "
+            f"untuk menulis {max(1, min(n, 5))} kartu Feed baru yang ringkas dan bermanfaat."
+            + (f" Ikuti instruksi Feed pengguna: {instructions}" if instructions else "")
+        )
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                self.hermes_config.hermes_bin,
+                "chat",
+                "-q",
+                prompt,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            await asyncio.wait_for(proc.communicate(), timeout=90.0)
+        except Exception as exc:
+            logger.warning("Hermes write_feed_posts via CLI failed: {}", exc)
+        self.bus.publish({"kind": "feed_posts"})
+        return self.hermes_feed.feed_posts()
+
     def activity(self, n: int = 100) -> dict[str, Any]:
         stored = self.hermes_state.list_recent_tool_calls(limit=n)
         session_to_thread = {
