@@ -135,8 +135,14 @@ object FirstRunSetup {
      * install, no conversation yet, until *Start* has been tapped, so the last page is a real
      * step and the hand-off into the first conversation is deliberate.
      */
-    fun needed(signedIn: Boolean, hasProviders: Boolean, hasSessions: Boolean, done: Boolean): Boolean =
-        (!signedIn && !hasProviders) || (!hasSessions && !done)
+    fun needed(
+        signedIn: Boolean,
+        hasProviders: Boolean,
+        hasSessions: Boolean,
+        done: Boolean,
+        directServerConfigured: Boolean = false,
+    ): Boolean =
+        !directServerConfigured && ((!signedIn && !hasProviders) || (!hasSessions && !done))
 
     enum class Stage { WELCOME, PASSWORD, SOURCE, MODELS, HANDS, MEET }
 
@@ -187,6 +193,7 @@ fun FirstRunSetupScreen(
     onStart: () -> Unit,
     onSettings: () -> Unit,
     hasProviders: Boolean = signedIn,
+    onConnectServer: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var modelsSkipped by remember { mutableStateOf(false) }
@@ -230,6 +237,7 @@ fun FirstRunSetupScreen(
                     FirstRunSetup.Stage.WELCOME -> WelcomePage(
                         onSignIn = onSignIn,
                         onOwnKey = { FirstRunSetup.markSourceChosen(context); sourceChosen = true; onAddProvider() },
+                        onConnectServer = onConnectServer,
                     )
                     FirstRunSetup.Stage.PASSWORD -> PasswordPage(
                         onDone = { NanoMuseCloud.clearFreshAccount(context); passwordAnswered = true; fresh = false },
@@ -256,7 +264,7 @@ fun FirstRunSetupScreen(
  * account, or a key of one's own (the provider screen; the sign-in can come later).
  */
 @Composable
-private fun WelcomePage(onSignIn: () -> Unit, onOwnKey: () -> Unit) {
+private fun WelcomePage(onSignIn: () -> Unit, onOwnKey: () -> Unit, onConnectServer: (() -> Unit)? = null) {
     val context = LocalContext.current
     Page(
         hero = { io.github.nanomuse.ui.muse.NmBrandMark(size = 104.dp) }, // the face comes with the conversation, on the last page
@@ -269,6 +277,16 @@ private fun WelcomePage(onSignIn: () -> Unit, onOwnKey: () -> Unit) {
         finePrint = stringResource(R.string.nm_welcome_fine_print),
         onLearnMore = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_URL))) } },
     ) {
+        if (onConnectServer != null) {
+            androidx.compose.material3.OutlinedButton(
+                onClick = onConnectServer,
+                shape = CircleShape,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
+                Text(stringResource(R.string.nm_server_welcome_connect))
+            }
+            Spacer(Modifier.height(14.dp))
+        }
         FeatureRow(Icons.Outlined.ChatBubbleOutline, stringResource(R.string.nm_welcome_feat_chat), stringResource(R.string.nm_welcome_feat_chat_sub))
         Spacer(Modifier.height(10.dp))
         FeatureRow(Icons.Outlined.TouchApp, stringResource(R.string.nm_welcome_feat_hands), stringResource(R.string.nm_welcome_feat_hands_sub))

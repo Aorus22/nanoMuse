@@ -53,6 +53,7 @@ fun MuseBottomBar(
     onSelect: (HomeTab) -> Unit,
     hazeState: HazeState,
     modifier: Modifier = Modifier,
+    visibleTabs: List<HomeTab> = HomeTab.entries,
 ) {
     // Hoisted out of the hazeEffect block: Haze 1.x's block is not a @Composable scope,
     // so MaterialTheme lookups cannot happen inside it.
@@ -115,7 +116,7 @@ fun MuseBottomBar(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            HomeTab.entries.forEach { tab ->
+            visibleTabs.forEach { tab ->
                 val isSelected = tab == selected
                 val indicator by animateColorAsState(
                     targetValue = if (isSelected) nmSelectedBg

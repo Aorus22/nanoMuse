@@ -127,6 +127,26 @@ fun NanoMuseHome(
     val deviceChatTargets = remember(hubDevices) { hubDevices.filter { it.id != Hub.deviceId(context) && it.kind != "web" } }
     val mainSessionId by MainChat.sessionId.collectAsState()
 
+    val directCfg by io.github.nanomuse.server.HermesServerConfig.snapshot.collectAsState()
+    val hermesState by io.github.nanomuse.server.HermesServerStore.state.collectAsState()
+    LaunchedEffect(Unit) {
+        io.github.nanomuse.server.HermesServerConfig.refresh(context)
+    }
+    LaunchedEffect(directCfg.enabled, directCfg.serverUrl) {
+        if (directCfg.isConfigured) {
+            io.github.nanomuse.server.HermesServerStore.ensureConnected(context)
+        } else {
+            io.github.nanomuse.server.HermesServerStore.disconnect()
+        }
+    }
+    val directFeatures = if (hermesState.loaded) hermesState.features else directCfg.features
+    val visibleTabs = remember(directCfg.enabled, directFeatures.ideas) {
+        HomeTab.entries.filterNot { directCfg.enabled && it == HomeTab.IDEAS && !directFeatures.ideas }
+    }
+    LaunchedEffect(visibleTabs) {
+        if (tab !in visibleTabs) tab = HomeTab.CHAT
+    }
+
     LaunchedEffect(Unit) {
         val main = MainChat.resolve(context, chatRepository)
         if (chatSessionId == null) chatSessionId = main
@@ -233,7 +253,7 @@ fun NanoMuseHome(
     }
     val phase = when {
         !configLoaded || sessions == null || signedIn == null -> HomePhase.LOADING
-        FirstRunSetup.needed(signedIn == true, hasProviders, sessions!!.isNotEmpty(), setupDone) -> HomePhase.SETUP
+        FirstRunSetup.needed(signedIn == true, hasProviders, sessions!!.isNotEmpty(), setupDone, directServerConfigured = directCfg.isConfigured) -> HomePhase.SETUP
         else -> HomePhase.HOME
     }
     // Once the chat has been shown the setup is over for good: an empty main chat is a draft
@@ -378,21 +398,49 @@ fun NanoMuseHome(
                 drawerShape = androidx.compose.foundation.shape.RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
             ) {
                 SideChatDrawer(
-                    agentName = agentName,
+                    agentName = if (directCfg.enabled) (hermesState.profile?.name ?: agentName) else agentName,
                     chatRepository = chatRepository,
                     mainSessionId = mainSessionId,
                     currentSessionId = chatSessionId,
                     currentDeviceChatId = deviceChatId,
-                    onOpenMain = { closeDrawer(); showMain() },
+                    onOpenMain = {
+                        closeDrawer()
+                        if (directCfg.enabled) {
+                            io.github.nanomuse.server.HermesServerStore.selectThread(io.github.nanomuse.server.HermesStatus.MAIN_THREAD)
+                            tab = HomeTab.CHAT
+                        } else {
+                            showMain()
+                        }
+                    },
                     onOpenSession = { id -> closeDrawer(); showSession(id) },
                     onOpenDeviceChat = { id -> closeDrawer(); showDeviceConversation(id) },
-                    onNewChat = { closeDrawer(); newChatPickerOpen = true },
+                    onNewChat = {
+                        closeDrawer()
+                        if (directCfg.enabled) {
+                            io.github.nanomuse.server.HermesServerStore.createThread()
+                            tab = HomeTab.CHAT
+                        } else {
+                            newChatPickerOpen = true
+                        }
+                    },
                     onAllChats = { closeDrawer(); navController.safeNavigate(ROUTE_ALL_CHATS) },
                     onSettings = { closeDrawer(); navController.safeNavigate(Routes.SETTINGS) },
                     onSetMain = { id -> MainChat.set(context, id); closeDrawer(); showSession(id) },
                     onSystemFiles = { closeDrawer(); navController.safeNavigate(io.github.nanomuse.ui.sysfiles.ROUTE_SYSTEM_FILES) },
                     onDevices = { closeDrawer(); navController.safeNavigate(io.github.nanomuse.ui.cloud.ROUTE_CLOUD_ACCOUNT) },
                     onCoding = { closeDrawer(); navController.safeNavigate(io.github.nanomuse.ui.coding.ROUTE_CODING) },
+                    directServerEnabled = directCfg.enabled,
+                    hermesThreads = hermesState.threads,
+                    activeHermesThread = hermesState.activeThread,
+                    onOpenHermesThread = { tid ->
+                        closeDrawer()
+                        io.github.nanomuse.server.HermesServerStore.selectThread(tid)
+                        tab = HomeTab.CHAT
+                    },
+                    onDeleteHermesThread = { tid ->
+                        io.github.nanomuse.server.HermesServerStore.deleteThread(tid)
+                    },
+                    showDevices = !directCfg.enabled || directFeatures.devices,
                 )
             }
         },
@@ -401,7 +449,7 @@ fun NanoMuseHome(
             containerColor = if (tab == HomeTab.CHAT) chatBackground else ChatColors.background,
             contentWindowInsets = WindowInsets(0),
             bottomBar = {
-                MuseBottomBar(selected = tab, hazeState = hazeState, onSelect = { picked ->
+                MuseBottomBar(selected = tab, hazeState = hazeState, visibleTabs = visibleTabs, onSelect = { picked ->
                     if (picked == HomeTab.CHAT && tab == HomeTab.CHAT && !isMainChat) {
                         showMain()
                     } else {
@@ -440,7 +488,13 @@ fun NanoMuseHome(
                         .graphicsLayer { alpha = chatAlpha },
                 ) {
                     val sid = chatSessionId
-                    if (sid != null && deviceChatId == null) {
+                    if (directCfg.enabled) {
+                        io.github.nanomuse.ui.server.HermesChatScreen(
+                            bottomBarHeight = bottom,
+                            onOpenDrawer = { openDrawer() },
+                            onOpenServerSettings = { navController.safeNavigate(io.github.nanomuse.ui.server.ROUTE_HERMES_SERVER) },
+                        )
+                    } else if (sid != null && deviceChatId == null) {
                         ChatScreen(
                             sessionId = sid,
                             chatRepository = chatRepository,
@@ -573,6 +627,7 @@ fun NanoMuseHome(
                 onSelectModels = { navController.safeNavigate(Routes.ONBOARDING_MODELS) },
                 onStart = { FirstRunSetup.markDone(context); setupDone = true },
                 onSettings = { navController.safeNavigate(Routes.SETTINGS) },
+                onConnectServer = { navController.safeNavigate(io.github.nanomuse.ui.server.ROUTE_HERMES_SERVER) },
             )
             HomePhase.HOME -> homeShell()
         }

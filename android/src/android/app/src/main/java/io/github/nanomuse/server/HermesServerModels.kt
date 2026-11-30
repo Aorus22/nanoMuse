@@ -1,0 +1,402 @@
+package io.github.nanomuse.server
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+enum class HermesEngine(val wire: String) {
+    NATIVE("native"),
+    HERMES("hermes");
+
+    companion object {
+        fun from(raw: String?): HermesEngine =
+            if (raw.equals("hermes", ignoreCase = true)) HERMES else NATIVE
+    }
+}
+
+data class HermesFeatures(
+    val cloud: Boolean = true,
+    val sync: Boolean = true,
+    val devices: Boolean = true,
+    val contacts: Boolean = true,
+    val calendar: Boolean = true,
+    val avatarStudio: Boolean = true,
+    val ideas: Boolean = true,
+    val liveVnc: Boolean = false,
+) {
+    fun isEnabled(key: String, default: Boolean = true): Boolean = when (key) {
+        "cloud" -> cloud
+        "sync" -> sync
+        "devices" -> devices
+        "contacts" -> contacts
+        "calendar" -> calendar
+        "avatar_studio" -> avatarStudio
+        "ideas" -> ideas
+        "live_vnc" -> liveVnc
+        else -> default
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): HermesFeatures {
+            if (obj == null) return HermesFeatures()
+            return HermesFeatures(
+                cloud = obj.optBoolean("cloud", true),
+                sync = obj.optBoolean("sync", true),
+                devices = obj.optBoolean("devices", true),
+                contacts = obj.optBoolean("contacts", true),
+                calendar = obj.optBoolean("calendar", true),
+                avatarStudio = obj.optBoolean("avatar_studio", true),
+                ideas = obj.optBoolean("ideas", true),
+                liveVnc = obj.optBoolean("live_vnc", false),
+            )
+        }
+    }
+}
+
+data class HermesProfile(
+    val name: String = "nanoMuse",
+    val role: String = "",
+) {
+    companion object {
+        fun fromJson(obj: JSONObject?): HermesProfile? {
+            if (obj == null) return null
+            return HermesProfile(
+                name = obj.optString("name", "nanoMuse").ifBlank { "nanoMuse" },
+                role = obj.optString("role", ""),
+            )
+        }
+    }
+}
+
+data class HermesStatus(
+    val state: String = "idle",
+    val detail: String = "",
+    val thread: String = MAIN_THREAD,
+) {
+    val isWorking: Boolean get() = state == "working"
+    val isWaiting: Boolean get() = state == "waiting"
+
+    companion object {
+        const val MAIN_THREAD = "main"
+
+        fun fromJson(obj: JSONObject?): HermesStatus {
+            if (obj == null) return HermesStatus()
+            return HermesStatus(
+                state = obj.optString("state", "idle"),
+                detail = obj.optString("detail", ""),
+                thread = obj.optString("thread", MAIN_THREAD).ifBlank { MAIN_THREAD },
+            )
+        }
+    }
+}
+
+data class HermesThreadMeta(
+    val id: String,
+    val title: String,
+    val createdAt: String = "",
+    val updatedAt: String = "",
+) {
+    val isMain: Boolean get() = id == HermesStatus.MAIN_THREAD
+
+    companion object {
+        fun fromJson(obj: JSONObject): HermesThreadMeta = HermesThreadMeta(
+            id = obj.optString("id"),
+            title = obj.optString("title", ""),
+            createdAt = obj.optString("created_at", ""),
+            updatedAt = obj.optString("updated_at", ""),
+        )
+
+        fun listFromJson(arr: JSONArray?): List<HermesThreadMeta> {
+            if (arr == null) return emptyList()
+            return buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { add(fromJson(it)) }
+                }
+            }
+        }
+    }
+}
+
+data class HermesStream(
+    val id: String,
+    val text: String = "",
+    val reasoning: String = "",
+    val ended: Boolean = false,
+)
+
+enum class HermesToolStatus {
+    RUNNING,
+    OK,
+    ERROR,
+    BLOCKED;
+
+    companion object {
+        fun from(raw: String?): HermesToolStatus = when (raw?.lowercase()) {
+            "ok", "success" -> OK
+            "error", "failed" -> ERROR
+            "blocked" -> BLOCKED
+            else -> RUNNING
+        }
+    }
+}
+
+sealed interface HermesTimelineEvent {
+    val id: String
+    val ts: String
+    val thread: String
+    val source: String
+
+    data class User(
+        override val id: String,
+        override val ts: String,
+        override val thread: String,
+        override val source: String = "user",
+        val text: String,
+    ) : HermesTimelineEvent
+
+    data class Assistant(
+        override val id: String,
+        override val ts: String,
+        override val thread: String,
+        override val source: String = "",
+        val text: String,
+        val reasoning: String = "",
+        val quiet: Boolean = false,
+        val modelUsed: String = "",
+    ) : HermesTimelineEvent
+
+    data class Tool(
+        override val id: String,
+        override val ts: String,
+        override val thread: String,
+        override val source: String = "",
+        val tool: String,
+        val title: String = "",
+        val summary: String = "",
+        val argsJson: String = "",
+        val status: HermesToolStatus = HermesToolStatus.RUNNING,
+        val output: String = "",
+        val error: String = "",
+    ) : HermesTimelineEvent
+
+    data class Approval(
+        override val id: String,
+        override val ts: String,
+        override val thread: String,
+        override val source: String = "",
+        val tool: String,
+        val summary: String = "",
+        val risk: String = "moderate",
+        val reasons: List<String> = emptyList(),
+        val warnings: List<String> = emptyList(),
+        val purpose: String = "",
+        val target: String = "",
+        val grantOptions: List<String> = listOf("once", "conversation", "session", "always"),
+        val argsJson: String = "",
+        val status: String = "pending",
+        val scope: String = "",
+    ) : HermesTimelineEvent {
+        val isPending: Boolean get() = status == "pending"
+    }
+
+    data class Question(
+        override val id: String,
+        override val ts: String,
+        override val thread: String,
+        override val source: String = "",
+        val text: String,
+        val status: String = "pending",
+        val answer: String = "",
+    ) : HermesTimelineEvent
+
+    data class Notice(
+        override val id: String,
+        override val ts: String,
+        override val thread: String,
+        override val source: String = "",
+        val level: String = "info",
+        val text: String,
+        val code: String = "",
+        val detail: String = "",
+    ) : HermesTimelineEvent
+
+    data class Hold(
+        override val id: String,
+        override val ts: String,
+        override val thread: String,
+        override val source: String = "",
+        val tool: String,
+        val status: String,
+        val reason: String = "",
+    ) : HermesTimelineEvent
+
+    data class Artifact(
+        override val id: String,
+        override val ts: String,
+        override val thread: String,
+        override val source: String = "",
+        val path: String,
+        val name: String,
+        val action: String = "",
+    ) : HermesTimelineEvent
+
+    companion object {
+        fun fromJson(obj: JSONObject): HermesTimelineEvent? {
+            val id = obj.optString("id")
+            if (id.isBlank()) return null
+            val rawTs = obj.opt("ts")
+            val ts = when (rawTs) {
+                is Number -> java.time.Instant.ofEpochMilli((rawTs.toDouble() * 1000.0).toLong()).toString()
+                is String -> rawTs
+                else -> ""
+            }
+            val thread = obj.optString("thread", HermesStatus.MAIN_THREAD).ifBlank { HermesStatus.MAIN_THREAD }
+            val source = obj.optString("source", "")
+            return when (obj.optString("type")) {
+                "user" -> User(
+                    id = id,
+                    ts = ts,
+                    thread = thread,
+                    source = source,
+                    text = obj.optString("text", ""),
+                )
+                "assistant" -> Assistant(
+                    id = id,
+                    ts = ts,
+                    thread = thread,
+                    source = source,
+                    text = obj.optString("text", ""),
+                    reasoning = obj.optString("reasoning", ""),
+                    quiet = obj.optBoolean("quiet", false),
+                    modelUsed = obj.optString("model_used", ""),
+                )
+                "tool" -> {
+                    val argsObj = obj.optJSONObject("args")
+                    Tool(
+                        id = id,
+                        ts = ts,
+                        thread = thread,
+                        source = source,
+                        tool = obj.optString("tool", "tool"),
+                        title = obj.optString("title", ""),
+                        summary = obj.optString("summary", ""),
+                        argsJson = if (argsObj != null && argsObj.length() > 0) argsObj.toString(2) else "",
+                        status = HermesToolStatus.from(obj.optString("status", "running")),
+                        output = obj.optString("output", ""),
+                        error = obj.optString("error", ""),
+                    )
+                }
+                "approval" -> {
+                    val argsObj = obj.optJSONObject("args")
+                    Approval(
+                        id = id,
+                        ts = ts,
+                        thread = thread,
+                        source = source,
+                        tool = obj.optString("tool", ""),
+                        summary = obj.optString("summary", ""),
+                        risk = obj.optString("risk", "moderate"),
+                        reasons = stringList(obj.optJSONArray("reasons")),
+                        warnings = stringList(obj.optJSONArray("warnings")),
+                        purpose = obj.optString("purpose", ""),
+                        target = obj.optString("target", ""),
+                        grantOptions = stringList(obj.optJSONArray("grant_options")).ifEmpty {
+                            listOf("once", "conversation", "session", "always")
+                        },
+                        argsJson = if (argsObj != null && argsObj.length() > 0) argsObj.toString(2) else "",
+                        status = obj.optString("status", "pending"),
+                        scope = obj.optString("scope", ""),
+                    )
+                }
+                "question" -> Question(
+                    id = id,
+                    ts = ts,
+                    thread = thread,
+                    source = source,
+                    text = obj.optString("text", ""),
+                    status = obj.optString("status", "pending"),
+                    answer = obj.optString("answer", ""),
+                )
+                "notice" -> Notice(
+                    id = id,
+                    ts = ts,
+                    thread = thread,
+                    source = source,
+                    level = obj.optString("level", "info"),
+                    text = obj.optString("text", ""),
+                    code = obj.optString("code", ""),
+                    detail = obj.optString("detail", ""),
+                )
+                "hold" -> Hold(
+                    id = id,
+                    ts = ts,
+                    thread = thread,
+                    source = source,
+                    tool = obj.optString("tool", ""),
+                    status = obj.optString("status", ""),
+                    reason = obj.optString("reason", ""),
+                )
+                "artifact" -> Artifact(
+                    id = id,
+                    ts = ts,
+                    thread = thread,
+                    source = source,
+                    path = obj.optString("path", ""),
+                    name = obj.optString("name", ""),
+                    action = obj.optString("action", ""),
+                )
+                else -> null
+            }
+        }
+
+        fun listFromJson(arr: JSONArray?): List<HermesTimelineEvent> {
+            if (arr == null) return emptyList()
+            return buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { fromJson(it)?.let(::add) }
+                }
+            }
+        }
+
+        private fun stringList(arr: JSONArray?): List<String> {
+            if (arr == null) return emptyList()
+            return buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i).trim()
+                    if (v.isNotEmpty()) add(v)
+                }
+            }
+        }
+    }
+}
+
+data class HermesStateSnapshot(
+    val version: String = "",
+    val engine: HermesEngine = HermesEngine.NATIVE,
+    val features: HermesFeatures = HermesFeatures(),
+    val profile: HermesProfile? = null,
+    val status: HermesStatus = HermesStatus(),
+    val threads: List<HermesThreadMeta> = emptyList(),
+    val pendingApprovals: List<HermesTimelineEvent.Approval> = emptyList(),
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): HermesStateSnapshot {
+            val approvals = HermesTimelineEvent.listFromJson(obj.optJSONArray("pending_approvals"))
+                .filterIsInstance<HermesTimelineEvent.Approval>()
+            return HermesStateSnapshot(
+                version = obj.optString("version", ""),
+                engine = HermesEngine.from(obj.optString("engine", "native")),
+                features = HermesFeatures.fromJson(obj.optJSONObject("features")),
+                profile = HermesProfile.fromJson(obj.optJSONObject("profile")),
+                status = HermesStatus.fromJson(obj.optJSONObject("status")),
+                threads = HermesThreadMeta.listFromJson(obj.optJSONArray("threads")),
+                pendingApprovals = approvals,
+            )
+        }
+    }
+}
+
+data class HermesHealth(
+    val ok: Boolean,
+    val version: String,
+    val auth: Boolean,
+)

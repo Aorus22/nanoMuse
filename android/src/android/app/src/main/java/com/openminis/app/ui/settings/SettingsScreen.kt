@@ -104,6 +104,7 @@ fun SettingsScreen(
     onHandsClick: () -> Unit = {}, // nanoMuse: Settings → Hands (the screen as a hand)
     onDataControlsClick: () -> Unit = {}, // nanoMuse: Settings → Data controls (what nanoMuse Cloud keeps)
     onNetworkClick: () -> Unit = {}, // nanoMuse: Settings → Network (the proxy for own providers)
+    onDirectServerClick: () -> Unit = {}, // nanoMuse: Settings → Direct Server (Hermes backend)
     onComputersClick: () -> Unit = {}, // nanoMuse: Settings → Computers (the phone drives a PC)
     onCodingClick: () -> Unit = {}, // nanoMuse: Settings → Coding agents (Cursor/Codex/Claude Code on the account's computers)
     onConnectorsClick: () -> Unit = {}, // nanoMuse: Settings → Connectors (the services the agent can be let into)
@@ -309,6 +310,9 @@ fun SettingsScreen(
                 io.github.nanomuse.ui.muse.MuseRowDivider()
                 // nanoMuse: network — the HTTP proxy for own providers and the ChatGPT plan.
                 io.github.nanomuse.ui.muse.MuseRow(title = stringResource(R.string.nm_network_title), icon = Icons.Outlined.Language, onClick = onNetworkClick)
+                io.github.nanomuse.ui.muse.MuseRowDivider()
+                // nanoMuse: direct server — connect directly to self-hosted nanoMuse / Hermes backend.
+                io.github.nanomuse.ui.muse.MuseRow(title = stringResource(R.string.nm_server_title), icon = Icons.Outlined.CloudQueue, onClick = onDirectServerClick)
                 io.github.nanomuse.ui.muse.MuseRowDivider()
                 io.github.nanomuse.ui.muse.MuseRow(title = stringResource(R.string.settings_section_logs), icon = Icons.Outlined.Description, onClick = onLogsClick)
             }

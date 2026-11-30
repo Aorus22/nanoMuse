@@ -718,6 +718,13 @@ fun AppNavigation(
         composable(io.github.nanomuse.ui.net.ROUTE_NETWORK) {
             io.github.nanomuse.ui.net.NetworkScreen(onBack = { navController.safePopBackStack() })
         }
+        // nanoMuse: Settings → Direct Server — connect directly to self-hosted nanoMuse / Hermes backend.
+        composable(io.github.nanomuse.ui.server.ROUTE_HERMES_SERVER) {
+            io.github.nanomuse.ui.server.HermesServerSettingsScreen(
+                onBack = { navController.safePopBackStack() },
+                onConnected = { navController.safePopBackStack() },
+            )
+        }
         // nanoMuse: the phone's screen as a hand — the switch, what it needs, the screen model.
         composable(io.github.nanomuse.ui.hands.ROUTE_HANDS) {
             io.github.nanomuse.ui.hands.HandsScreen(
@@ -831,6 +838,7 @@ fun AppNavigation(
                 onHandsClick = { navController.safeNavigate(io.github.nanomuse.ui.hands.ROUTE_HANDS) }, // nanoMuse
                 onDataControlsClick = { navController.safeNavigate(io.github.nanomuse.ui.cloud.ROUTE_DATA_CONTROLS) }, // nanoMuse
                 onNetworkClick = { navController.safeNavigate(io.github.nanomuse.ui.net.ROUTE_NETWORK) }, // nanoMuse
+                onDirectServerClick = { navController.safeNavigate(io.github.nanomuse.ui.server.ROUTE_HERMES_SERVER) }, // nanoMuse
                 onComputersClick = { navController.safeNavigate(io.github.nanomuse.ui.reach.ROUTE_COMPUTERS) }, // nanoMuse
                 onCodingClick = { navController.safeNavigate(io.github.nanomuse.ui.coding.ROUTE_CODING) }, // nanoMuse
                 onConnectorsClick = { navController.safeNavigate(io.github.nanomuse.ui.connectors.ROUTE_CONNECTORS) }, // nanoMuse

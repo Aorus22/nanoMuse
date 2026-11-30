@@ -99,6 +99,12 @@ fun SideChatDrawer(
     onSystemFiles: (() -> Unit)? = null,
     onDevices: (() -> Unit)? = null,
     onCoding: (() -> Unit)? = null,
+    directServerEnabled: Boolean = false,
+    hermesThreads: List<io.github.nanomuse.server.HermesThreadMeta> = emptyList(),
+    activeHermesThread: String = io.github.nanomuse.server.HermesStatus.MAIN_THREAD,
+    onOpenHermesThread: (String) -> Unit = {},
+    onDeleteHermesThread: (String) -> Unit = {},
+    showDevices: Boolean = true,
 ) {
     val sessions by chatRepository.observeSessions().collectAsState(initial = emptyList())
     // nanoMuse: the account's other devices, for the row under the main chat
@@ -155,7 +161,11 @@ fun SideChatDrawer(
         )
 
         // Main chat row — selected when it is what the chat tab shows.
-        val mainSelected = currentSessionId == null || currentSessionId == mainSessionId
+        val mainSelected = if (directServerEnabled) {
+            activeHermesThread == io.github.nanomuse.server.HermesStatus.MAIN_THREAD
+        } else {
+            currentSessionId == null || currentSessionId == mainSessionId
+        }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -184,7 +194,7 @@ fun SideChatDrawer(
         }
 
         // nanoMuse: Devices — the account's other Muses, one tap away like a chat (docs/every-device.md)
-        if (onDevices != null) {
+        if (onDevices != null && showDevices) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -313,7 +323,70 @@ fun SideChatDrawer(
             }
         }
 
-        if (sideChats.isEmpty() && visibleDeviceChats.isEmpty()) {
+        if (directServerEnabled) {
+            val filteredThreads = remember(hermesThreads, query) {
+                hermesThreads
+                    .filter { !it.isMain }
+                    .filter { query.isBlank() || it.title.contains(query, ignoreCase = true) || it.id.contains(query, ignoreCase = true) }
+            }
+            if (filteredThreads.isEmpty()) {
+                Column(
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 32.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(
+                        Icons.Outlined.Forum,
+                        contentDescription = null,
+                        tint = nmMuted,
+                        modifier = Modifier.size(30.dp),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = stringResource(R.string.nm_drawer_empty_title),
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = nmInk,
+                    )
+                }
+            } else {
+                LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 4.dp)) {
+                    items(filteredThreads, key = { it.id }) { thread ->
+                        var menu by remember { mutableStateOf(false) }
+                        Box {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .padding(horizontal = 12.dp, vertical = 1.dp)
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (thread.id == activeHermesThread) nmRowSelected else Color.Transparent)
+                                    .combinedClickable(
+                                        onClick = { onOpenHermesThread(thread.id) },
+                                        onLongClick = { menu = true },
+                                    )
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                            ) {
+                                Text(
+                                    text = thread.title.ifBlank { thread.id },
+                                    fontSize = 15.sp,
+                                    color = nmInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.nm_server_delete_thread)) },
+                                    onClick = { menu = false; onDeleteHermesThread(thread.id) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (sideChats.isEmpty() && visibleDeviceChats.isEmpty()) {
             Column(
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 32.dp),
                 verticalArrangement = Arrangement.Center,
