@@ -400,3 +400,157 @@ data class HermesHealth(
     val version: String,
     val auth: Boolean,
 )
+
+data class HermesActivityToolCall(
+    val id: String,
+    val callId: String = "",
+    val ts: String = "",
+    val threadId: String = HermesStatus.MAIN_THREAD,
+    val sessionTitle: String = "",
+    val tool: String = "tool",
+    val title: String = "",
+    val summary: String = "",
+    val output: String = "",
+    val status: HermesToolStatus = HermesToolStatus.OK,
+) {
+    val dedupKey: String get() = callId.ifBlank { id }
+
+    companion object {
+        fun fromJson(obj: JSONObject): HermesActivityToolCall? {
+            val id = obj.optString("id").ifBlank { obj.optString("call_id") }
+            if (id.isBlank()) return null
+            val tool = obj.optString("tool", "tool").ifBlank { "tool" }
+            val title = obj.optString("title", "").ifBlank { tool }
+            return HermesActivityToolCall(
+                id = id,
+                callId = obj.optString("call_id", ""),
+                ts = obj.optString("ts", ""),
+                threadId = obj.optString("thread_id", HermesStatus.MAIN_THREAD).ifBlank { HermesStatus.MAIN_THREAD },
+                sessionTitle = obj.optString("session_title", ""),
+                tool = tool,
+                title = title,
+                summary = obj.optString("summary", ""),
+                output = obj.optString("output", ""),
+                status = HermesToolStatus.from(obj.optString("status", "ok")),
+            )
+        }
+
+        fun listFromJson(arr: JSONArray?): List<HermesActivityToolCall> {
+            if (arr == null) return emptyList()
+            return buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { fromJson(it)?.let(::add) }
+                }
+            }
+        }
+
+        fun fromToolEvent(ev: HermesTimelineEvent.Tool, sessionTitle: String = ""): HermesActivityToolCall {
+            val title = ev.title.ifBlank { ev.summary.ifBlank { ev.tool } }
+            val summary = ev.output.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
+                ?: ev.error.ifBlank { ev.summary }
+            return HermesActivityToolCall(
+                id = ev.id,
+                callId = "",
+                ts = ev.ts,
+                threadId = ev.thread,
+                sessionTitle = sessionTitle,
+                tool = ev.tool,
+                title = title,
+                summary = summary,
+                output = ev.output.ifBlank { ev.error },
+                status = ev.status,
+            )
+        }
+    }
+}
+
+data class HermesActivitySnapshot(
+    val toolCalls: List<HermesActivityToolCall> = emptyList(),
+    val pending: List<HermesTimelineEvent.Approval> = emptyList(),
+    val ts: String = "",
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): HermesActivitySnapshot {
+            val tools = HermesActivityToolCall.listFromJson(obj.optJSONArray("tool_calls"))
+            val pending = HermesTimelineEvent.listFromJson(obj.optJSONArray("pending"))
+                .filterIsInstance<HermesTimelineEvent.Approval>()
+            return HermesActivitySnapshot(
+                toolCalls = tools,
+                pending = pending,
+                ts = obj.optString("ts", ""),
+            )
+        }
+    }
+}
+
+data class HermesReminderItem(
+    val id: String,
+    val name: String = "",
+    val text: String = "",
+    val kind: String = "routine",
+    val at: String = "",
+    val repeat: String = "",
+    val status: String = "active",
+    val lastRun: String = "",
+) {
+    val isActive: Boolean get() = status.equals("active", ignoreCase = true)
+
+    companion object {
+        fun fromJson(obj: JSONObject): HermesReminderItem? {
+            val id = obj.optString("id").ifBlank { obj.optString("name") }
+            if (id.isBlank()) return null
+            return HermesReminderItem(
+                id = id,
+                name = obj.optString("name", id),
+                text = obj.optString("text", ""),
+                kind = obj.optString("kind", "routine"),
+                at = obj.optString("at", ""),
+                repeat = obj.optString("repeat", ""),
+                status = obj.optString("status", "active"),
+                lastRun = obj.optString("last_run", ""),
+            )
+        }
+
+        fun listFromJson(arr: JSONArray?): List<HermesReminderItem> {
+            if (arr == null) return emptyList()
+            return buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { fromJson(it)?.let(::add) }
+                }
+            }
+        }
+    }
+}
+
+data class HermesMemoryItem(
+    val id: String,
+    val content: String,
+    val category: String = "memory",
+    val source: String = "",
+    val updatedAt: String = "",
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): HermesMemoryItem? {
+            val id = obj.optString("id")
+            val content = obj.optString("content", "").trim()
+            if (id.isBlank() || content.isBlank()) return null
+            return HermesMemoryItem(
+                id = id,
+                content = content,
+                category = obj.optString("category", "memory"),
+                source = obj.optString("source", ""),
+                updatedAt = obj.optString("updated_at", ""),
+            )
+        }
+
+        fun listFromJson(arr: JSONArray?): List<HermesMemoryItem> {
+            if (arr == null) return emptyList()
+            return buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { fromJson(it)?.let(::add) }
+                }
+            }
+        }
+    }
+}
+

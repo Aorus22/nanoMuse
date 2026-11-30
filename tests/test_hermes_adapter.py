@@ -251,3 +251,50 @@ def test_goals_cron_feed_memory_skills_connections(tmp_path: Path) -> None:
     assert any(c["id"] == "telegram" for c in ch["channels"])
     assert is_browser_tool("browser_navigate") is True
     assert is_browser_tool("shell") is False
+
+
+def test_state_store_recent_tool_calls_and_feed_activity(tmp_path: Path):
+    import sqlite3
+    from nanomuse.hermes_adapter.state_store import HermesStateStore
+    from nanomuse.hermes_adapter.feed import HermesFeedBridge
+
+    db = tmp_path / "state.db"
+    con = sqlite3.connect(db)
+    con.execute(
+        "CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, title TEXT, display_name TEXT, "
+        "started_at REAL, ended_at REAL, last_activity_at REAL, message_count INTEGER, model TEXT, archived INTEGER)"
+    )
+    con.execute(
+        "CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, role TEXT, "
+        "content TEXT, tool_call_id TEXT, tool_calls TEXT, tool_name TEXT, timestamp REAL, "
+        "reasoning TEXT, reasoning_content TEXT)"
+    )
+    con.execute(
+        "INSERT INTO sessions VALUES ('s1', 'web', 'Main', NULL, 1700000000, 1700000100, 1700000100, 2, 'gpt', 0)"
+    )
+    con.execute(
+        "INSERT INTO messages (session_id, role, content, tool_calls, timestamp) VALUES (?, 'assistant', '', ?, ?)",
+        (
+            "s1",
+            json.dumps([{"id": "call_1", "function": {"name": "browser_navigate", "arguments": json.dumps({"url": "https://google.com"})}}]),
+            1700000050.0,
+        ),
+    )
+    con.execute(
+        "INSERT INTO messages (session_id, role, content, tool_call_id, tool_name, timestamp) VALUES (?, 'tool', ?, 'call_1', 'browser_navigate', ?)",
+        ("s1", "Opened browser and loaded Google", 1700000051.0),
+    )
+    con.commit()
+    con.close()
+
+    store = HermesStateStore(tmp_path)
+    calls = store.list_recent_tool_calls(limit=10)
+    assert len(calls) == 1
+    assert calls[0]["tool"] == "browser_navigate"
+    assert calls[0]["title"] == "https://google.com"
+    assert "Opened browser" in calls[0]["summary"]
+
+    act = HermesFeedBridge(tmp_path).activity([], limit=10, tool_calls=calls)
+    assert len(act["tool_calls"]) == 1
+    assert any(e["event"] == "tool_call" for e in act["entries"])
+

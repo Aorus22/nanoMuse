@@ -218,3 +218,136 @@ class HermesStateStore:
             return []
         finally:
             con.close()
+
+    def list_recent_tool_calls(self, limit: int = 100) -> list[dict[str, Any]]:
+        """Return recent tool calls across non-archived Hermes sessions, newest first."""
+        con = self._connect()
+        if con is None:
+            return []
+        try:
+            rows = con.execute(
+                """
+                SELECT m.id, m.session_id, m.role, m.content, m.tool_call_id,
+                       m.tool_calls, m.tool_name, m.timestamp,
+                       s.title AS session_title, s.display_name AS session_display_name,
+                       s.source AS session_source
+                FROM messages m
+                LEFT JOIN sessions s ON s.id = m.session_id
+                WHERE COALESCE(s.archived, 0) = 0
+                  AND COALESCE(s.source, '') NOT IN ('tool', 'kanban')
+                  AND (
+                    (LOWER(COALESCE(m.role, '')) = 'assistant' AND m.tool_calls IS NOT NULL AND TRIM(m.tool_calls) != '')
+                    OR LOWER(COALESCE(m.role, '')) = 'tool'
+                  )
+                ORDER BY m.id DESC
+                LIMIT ?
+                """,
+                (max(limit * 3, 150),),
+            ).fetchall()
+
+            outputs_by_call_id: dict[str, str] = {}
+            for r in rows:
+                if str(r["role"] or "").lower() == "tool":
+                    cid = str(r["tool_call_id"] or "").strip()
+                    if cid and cid not in outputs_by_call_id:
+                        outputs_by_call_id[cid] = _parse_content(r["content"])[:500]
+
+            items: list[dict[str, Any]] = []
+            seen_call_ids: set[str] = set()
+
+            # Pass 1: rich tool calls from assistant messages (with paired outputs)
+            for r in rows:
+                if str(r["role"] or "").lower() != "assistant" or not r["tool_calls"]:
+                    continue
+                ts = _ts_iso(r["timestamp"])
+                sid = str(r["session_id"] or "")
+                stitle = str(r["session_title"] or r["session_display_name"] or "").strip()
+                mid = f"hm_{r['id']}"
+                try:
+                    raw_tc = r["tool_calls"]
+                    calls = json.loads(raw_tc) if isinstance(raw_tc, str) else raw_tc
+                    if not isinstance(calls, list):
+                        continue
+                    for idx, tc in enumerate(reversed(calls)):
+                        if not isinstance(tc, dict):
+                            continue
+                        orig_idx = len(calls) - 1 - idx
+                        fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+                        tname = str(fn.get("name") or tc.get("name") or "tool")
+                        cid = str(tc.get("id") or f"{mid}_{orig_idx}")
+                        if cid in seen_call_ids:
+                            continue
+                        seen_call_ids.add(cid)
+
+                        raw_args = fn.get("arguments") if "arguments" in fn else tc.get("arguments")
+                        parsed_args: dict[str, Any] = {}
+                        if isinstance(raw_args, dict):
+                            parsed_args = raw_args
+                        elif isinstance(raw_args, str) and raw_args.strip():
+                            try:
+                                obj = json.loads(raw_args)
+                                parsed_args = obj if isinstance(obj, dict) else {"raw": raw_args}
+                            except json.JSONDecodeError:
+                                parsed_args = {"raw": raw_args}
+
+                        arg_summary = str(
+                            parsed_args.get("command")
+                            or parsed_args.get("path")
+                            or parsed_args.get("url")
+                            or parsed_args.get("query")
+                            or parsed_args.get("prompt")
+                            or ""
+                        ).strip()
+                        output = outputs_by_call_id.get(cid, "")
+                        title = arg_summary[:120] if arg_summary else tname
+                        summary = (output.splitlines()[0].strip() if output.strip() else arg_summary)[:240]
+                        items.append({
+                            "id": f"{mid}_tc_{orig_idx}",
+                            "call_id": cid,
+                            "ts": ts,
+                            "session_id": sid,
+                            "session_title": stitle,
+                            "tool": tname,
+                            "title": title,
+                            "summary": summary,
+                            "output": output,
+                            "status": "ok",
+                        })
+                except Exception:
+                    continue
+
+            # Pass 2: standalone tool result rows without a matching assistant call
+            for r in rows:
+                if str(r["role"] or "").lower() != "tool":
+                    continue
+                mid = f"hm_{r['id']}"
+                cid = str(r["tool_call_id"] or mid)
+                if cid in seen_call_ids:
+                    continue
+                seen_call_ids.add(cid)
+                ts = _ts_iso(r["timestamp"])
+                sid = str(r["session_id"] or "")
+                stitle = str(r["session_title"] or r["session_display_name"] or "").strip()
+                tname = str(r["tool_name"] or "tool")
+                output = _parse_content(r["content"])[:500]
+                first_line = output.splitlines()[0].strip() if output.strip() else ""
+                items.append({
+                    "id": mid,
+                    "call_id": cid,
+                    "ts": ts,
+                    "session_id": sid,
+                    "session_title": stitle,
+                    "tool": tname,
+                    "title": tname,
+                    "summary": first_line[:240],
+                    "output": output,
+                    "status": "ok",
+                })
+
+            items.sort(key=lambda x: str(x.get("ts") or ""), reverse=True)
+            return items[:limit]
+        except Exception as exc:
+            logger.debug("Reading Hermes state.db recent tool calls failed: {}", exc)
+            return []
+        finally:
+            con.close()

@@ -15,35 +15,28 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.outlined.Build
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -58,8 +51,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,8 +68,13 @@ import io.github.nanomuse.server.HermesServerStore
 import io.github.nanomuse.server.HermesStatus
 import io.github.nanomuse.server.HermesStream
 import io.github.nanomuse.server.HermesTimelineEvent
-import io.github.nanomuse.server.HermesToolStatus
+import io.github.nanomuse.ui.avatar.AgentMood
+import io.github.nanomuse.ui.home.MuseHeader
 import io.github.nanomuse.ui.home.MuseRoundButton
+import io.github.nanomuse.ui.home.MuseTones
+import java.text.SimpleDateFormat
+import java.time.Instant
+import java.util.Date
 import java.util.Locale
 
 @Composable
@@ -82,6 +82,7 @@ fun HermesChatScreen(
     bottomBarHeight: Dp,
     onOpenDrawer: () -> Unit,
     onOpenServerSettings: () -> Unit,
+    onOpenAgentProfile: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val state by HermesServerStore.state.collectAsState()
@@ -94,86 +95,115 @@ fun HermesChatScreen(
     }
 
     val events = state.activeEvents
+    // Tool call cards are kept out of the main chat timeline and shown in AgentProfileScreen Tab 1.
+    val visibleEvents = remember(events) {
+        events.filterNot { it is HermesTimelineEvent.Tool }
+    }
     val stream = state.activeStream
 
-    LaunchedEffect(events.size, stream?.text?.length) {
-        val total = events.size + (if (stream != null) 1 else 0)
+    LaunchedEffect(visibleEvents.size, stream?.text?.length) {
+        val total = visibleEvents.size + (if (stream != null) 1 else 0)
         if (total > 0) {
             listState.animateScrollToItem(total - 1)
         }
+    }
+
+    val agentName = state.profile?.name?.ifBlank { null } ?: stringResource(R.string.app_name)
+    val pendingCount = state.pendingApprovals.size
+    val mood = when {
+        state.authError || state.status.state == "error" -> AgentMood.ERROR
+        state.status.isWaiting || pendingCount > 0 -> AgentMood.WAITING
+        state.isActiveThreadWorking || state.status.isWorking -> AgentMood.WORKING
+        else -> AgentMood.IDLE
+    }
+    val statusLine = when {
+        state.authError -> stringResource(R.string.nm_server_auth_error)
+        pendingCount > 0 -> stringResource(R.string.nm_server_approval_allow_once)
+        state.isActiveThreadWorking || state.status.isWorking ->
+            state.status.detail.ifBlank { stringResource(R.string.nm_server_thinking) }
+        !state.connected -> stringResource(R.string.nm_devices_off)
+        else -> null
+    }
+    val statusColor = when {
+        state.authError -> MaterialTheme.colorScheme.error
+        state.isActiveThreadWorking || state.status.isWorking || pendingCount > 0 -> MuseTones.action
+        else -> ChatColors.secondaryText
+    }
+    val sideChatTitle = if (state.activeThread != HermesStatus.MAIN_THREAD) {
+        state.activeThreadMeta?.title?.ifBlank { null } ?: state.activeThread
+    } else {
+        null
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(ChatColors.background)
-            .statusBarsPadding()
             .imePadding()
             .padding(bottom = bottomBarHeight),
     ) {
-        // Header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            MuseRoundButton(
-                icon = Icons.Filled.Menu,
-                contentDescription = stringResource(R.string.nm_server_title),
-                onClick = onOpenDrawer,
-            )
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                val threadTitle = state.activeThreadMeta?.title?.ifBlank { null }
-                    ?: if (state.activeThread == HermesStatus.MAIN_THREAD) {
-                        stringResource(R.string.nm_drawer_main_chat)
-                    } else {
-                        state.activeThread
-                    }
-                Text(
-                    text = threadTitle,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = ChatColors.primaryText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val subtitle = when {
-                    state.authError -> stringResource(R.string.nm_server_auth_error)
-                    state.status.isWorking -> state.status.detail.ifBlank { stringResource(R.string.nm_server_thinking) }
-                    state.connected -> "${state.engine.wire} · ${state.version.ifBlank { "online" }}"
-                    else -> stringResource(R.string.nm_devices_off)
-                }
-                Text(
-                    text = subtitle,
-                    fontSize = 12.sp,
-                    color = if (state.authError) MaterialTheme.colorScheme.error else ChatColors.secondaryText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Box {
+        // Muse character avatar header — tapping avatar or name pill opens the 5-tab profile sheet
+        MuseHeader(
+            mood = mood,
+            name = agentName,
+            statusLine = statusLine,
+            statusColor = statusColor,
+            onAvatarClick = onOpenAgentProfile,
+            onNameClick = onOpenAgentProfile,
+            leading = {
                 MuseRoundButton(
-                    icon = Icons.Filled.MoreHoriz,
-                    contentDescription = stringResource(R.string.nm_more),
-                    onClick = { menuOpen = true },
+                    icon = Icons.Filled.Menu,
+                    contentDescription = stringResource(R.string.nm_server_title),
+                    onClick = onOpenDrawer,
                 )
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.nm_server_clear_chat)) },
-                        onClick = {
-                            menuOpen = false
-                            HermesServerStore.clearThread(state.activeThread)
-                        },
+            },
+            trailing = {
+                Box {
+                    MuseRoundButton(
+                        icon = Icons.Filled.MoreHoriz,
+                        contentDescription = stringResource(R.string.nm_more),
+                        onClick = { menuOpen = true },
                     )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.nm_server_title)) },
-                        leadingIcon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
-                        onClick = {
-                            menuOpen = false
-                            onOpenServerSettings()
-                        },
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.nm_server_clear_chat)) },
+                            onClick = {
+                                menuOpen = false
+                                HermesServerStore.clearThread(state.activeThread)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.nm_server_title)) },
+                            leadingIcon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
+                            onClick = {
+                                menuOpen = false
+                                onOpenServerSettings()
+                            },
+                        )
+                    }
+                }
+            },
+        )
+
+        if (!sideChatTitle.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MuseTones.fill,
+                ) {
+                    Text(
+                        text = sideChatTitle,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = ChatColors.secondaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
                     )
                 }
             }
@@ -223,7 +253,7 @@ fun HermesChatScreen(
 
         // Timeline
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (events.isEmpty() && stream == null) {
+            if (visibleEvents.isEmpty() && stream == null) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     if (state.loadingThread == state.activeThread) {
                         CircularProgressIndicator(modifier = Modifier.size(28.dp))
@@ -254,7 +284,24 @@ fun HermesChatScreen(
                             }
                         }
                     }
-                    items(events, key = { it.id }) { ev ->
+                    itemsIndexed(visibleEvents, key = { _, ev -> ev.id }) { idx, ev ->
+                        val prev = visibleEvents.getOrNull(idx - 1)
+                        val divider = formatDividerIfNeeded(prev?.ts, ev.ts)
+                        if (divider != null) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = divider,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = ChatColors.secondaryText,
+                                )
+                            }
+                        }
                         HermesEventItem(
                             event = ev,
                             onApprove = { id, scopeChoice ->
@@ -274,57 +321,85 @@ fun HermesChatScreen(
             }
         }
 
-        // Composer
-        Row(
+        // Composer — Muse pill bar
+        Surface(
+            color = MuseTones.surface,
+            shape = RoundedCornerShape(26.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 14.dp, vertical = 8.dp),
         ) {
-            OutlinedTextField(
-                value = input,
-                onValueChange = { input = it },
-                placeholder = { Text(stringResource(R.string.nm_composer_placeholder)) },
-                maxLines = 5,
-                shape = RoundedCornerShape(24.dp),
-                modifier = Modifier.weight(1f),
-            )
-            if (state.isActiveThreadWorking) {
-                Surface(
-                    onClick = { HermesServerStore.stopThread(state.activeThread) },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(48.dp),
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.CenterStart,
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Filled.Stop,
-                            contentDescription = stringResource(R.string.nm_server_stop),
-                            tint = MaterialTheme.colorScheme.onError,
+                    if (input.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.nm_composer_placeholder),
+                            color = ChatColors.secondaryText,
+                            fontSize = 15.sp,
                         )
                     }
+                    BasicTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        textStyle = TextStyle(
+                            color = ChatColors.primaryText,
+                            fontSize = 15.sp,
+                            lineHeight = 20.sp,
+                        ),
+                        cursorBrush = SolidColor(MuseTones.action),
+                        maxLines = 5,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
-            } else {
-                Surface(
-                    onClick = {
-                        val text = input.trim()
-                        if (text.isNotEmpty()) {
-                            input = ""
-                            val lang = Locale.getDefault().toLanguageTag()
-                            HermesServerStore.sendMessage(state.activeThread, text, language = lang)
+                if (state.isActiveThreadWorking) {
+                    Surface(
+                        onClick = { HermesServerStore.stopThread(state.activeThread) },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(38.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Filled.Stop,
+                                contentDescription = stringResource(R.string.nm_server_stop),
+                                tint = MaterialTheme.colorScheme.onError,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
-                    },
-                    shape = CircleShape,
-                    color = if (input.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.Send,
-                            contentDescription = stringResource(R.string.nm_server_send),
-                            tint = if (input.isNotBlank()) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    }
+                } else {
+                    Surface(
+                        onClick = {
+                            val text = input.trim()
+                            if (text.isNotEmpty()) {
+                                input = ""
+                                val lang = Locale.getDefault().toLanguageTag()
+                                HermesServerStore.sendMessage(state.activeThread, text, language = lang)
+                            }
+                        },
+                        shape = CircleShape,
+                        color = if (input.isNotBlank()) MuseTones.action else MuseTones.fill,
+                        modifier = Modifier.size(38.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Send,
+                                contentDescription = stringResource(R.string.nm_server_send),
+                                tint = if (input.isNotBlank()) MaterialTheme.colorScheme.onPrimary else ChatColors.secondaryText,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -342,13 +417,13 @@ private fun HermesEventItem(
         is HermesTimelineEvent.User -> {
             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                 Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp),
-                    modifier = Modifier.widthIn(max = 320.dp),
+                    color = MuseTones.action,
+                    shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp),
+                    modifier = Modifier.widthIn(max = 316.dp),
                 ) {
                     Text(
                         text = event.text,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        color = androidx.compose.ui.graphics.Color.White,
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     )
@@ -356,23 +431,29 @@ private fun HermesEventItem(
             }
         }
         is HermesTimelineEvent.Assistant -> {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (event.reasoning.isNotBlank()) {
-                    ReasoningFold(reasoning = event.reasoning, initiallyExpanded = false)
-                }
-                if (event.text.isNotBlank()) {
-                    Markdown(
-                        content = event.text,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+            if (event.text.isBlank() && event.reasoning.isBlank()) return
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                Surface(
+                    color = MuseTones.bubble,
+                    shape = RoundedCornerShape(20.dp, 20.dp, 20.dp, 6.dp),
+                    modifier = Modifier.widthIn(max = 336.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (event.reasoning.isNotBlank()) {
+                            ReasoningFold(reasoning = event.reasoning, initiallyExpanded = false)
+                        }
+                        if (event.text.isNotBlank()) {
+                            Markdown(content = event.text)
+                        }
+                    }
                 }
             }
         }
         is HermesTimelineEvent.Tool -> {
-            ToolCallCard(event)
+            // Filtered out from main chat timeline; displayed in AgentProfileScreen Tab 1.
         }
         is HermesTimelineEvent.Approval -> {
             ApprovalCard(event = event, onApprove = onApprove, onDeny = onDeny)
@@ -382,9 +463,9 @@ private fun HermesEventItem(
                 color = if (event.level == "error") {
                     MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f)
                 } else {
-                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                    MuseTones.surface
                 },
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
@@ -397,39 +478,42 @@ private fun HermesEventItem(
         }
         is HermesTimelineEvent.Question -> {
             Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth(),
+                color = MuseTones.bubble,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.widthIn(max = 336.dp),
             ) {
                 Text(
                     text = event.text,
                     style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(12.dp),
+                    color = ChatColors.primaryText,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                 )
             }
         }
         is HermesTimelineEvent.Hold -> {
             Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = RoundedCornerShape(12.dp),
+                color = MuseTones.surface,
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
                     text = "${event.tool}: ${event.reason.ifBlank { event.status }}",
                     style = MaterialTheme.typography.bodySmall,
+                    color = ChatColors.secondaryText,
                     modifier = Modifier.padding(12.dp),
                 )
             }
         }
         is HermesTimelineEvent.Artifact -> {
             Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = RoundedCornerShape(12.dp),
+                color = MuseTones.surface,
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
                     text = "${event.name} (${event.path})",
                     style = MaterialTheme.typography.bodySmall,
+                    color = ChatColors.primaryText,
                     modifier = Modifier.padding(12.dp),
                 )
             }
@@ -439,29 +523,34 @@ private fun HermesEventItem(
 
 @Composable
 private fun HermesStreamingBubble(stream: HermesStream) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        if (stream.reasoning.isNotBlank()) {
-            ReasoningFold(reasoning = stream.reasoning, initiallyExpanded = !stream.ended && stream.text.isBlank())
-        }
-        if (stream.text.isNotBlank()) {
-            Markdown(
-                content = stream.text,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        } else {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+        Surface(
+            color = MuseTones.bubble,
+            shape = RoundedCornerShape(20.dp, 20.dp, 20.dp, 6.dp),
+            modifier = Modifier.widthIn(max = 336.dp),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                Text(
-                    text = stringResource(R.string.nm_server_thinking),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = ChatColors.secondaryText,
-                )
+                if (stream.reasoning.isNotBlank()) {
+                    ReasoningFold(reasoning = stream.reasoning, initiallyExpanded = !stream.ended && stream.text.isBlank())
+                }
+                if (stream.text.isNotBlank()) {
+                    Markdown(content = stream.text)
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                        Text(
+                            text = stringResource(R.string.nm_server_thinking),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ChatColors.secondaryText,
+                        )
+                    }
+                }
             }
         }
     }
@@ -471,14 +560,14 @@ private fun HermesStreamingBubble(stream: HermesStream) {
 private fun ReasoningFold(reasoning: String, initiallyExpanded: Boolean) {
     var expanded by remember(initiallyExpanded) { mutableStateOf(initiallyExpanded) }
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        color = MuseTones.surface.copy(alpha = 0.7f),
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .clickable { expanded = !expanded },
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = stringResource(R.string.nm_server_thinking),
@@ -490,7 +579,7 @@ private fun ReasoningFold(reasoning: String, initiallyExpanded: Boolean) {
                     imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                     contentDescription = null,
                     tint = ChatColors.secondaryText,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(16.dp),
                 )
             }
             AnimatedVisibility(visible = expanded) {
@@ -500,100 +589,6 @@ private fun ReasoningFold(reasoning: String, initiallyExpanded: Boolean) {
                     color = ChatColors.secondaryText,
                     modifier = Modifier.padding(top = 6.dp),
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ToolCallCard(event: HermesTimelineEvent.Tool) {
-    var expanded by remember { mutableStateOf(false) }
-    val statusLabel = when (event.status) {
-        HermesToolStatus.RUNNING -> stringResource(R.string.nm_server_tool_running)
-        HermesToolStatus.OK -> stringResource(R.string.nm_server_tool_ok)
-        HermesToolStatus.ERROR -> stringResource(R.string.nm_server_tool_error)
-        HermesToolStatus.BLOCKED -> stringResource(R.string.nm_server_tool_blocked)
-    }
-    val statusIcon = when (event.status) {
-        HermesToolStatus.RUNNING -> Icons.Outlined.Build
-        HermesToolStatus.OK -> Icons.Outlined.CheckCircle
-        HermesToolStatus.ERROR -> Icons.Outlined.ErrorOutline
-        HermesToolStatus.BLOCKED -> Icons.Outlined.Lock
-    }
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable { expanded = !expanded },
-    ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (event.status == HermesToolStatus.RUNNING) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                } else {
-                    Icon(
-                        imageVector = statusIcon,
-                        contentDescription = null,
-                        tint = if (event.status == HermesToolStatus.OK) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.error
-                        },
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = event.title.ifBlank { event.summary.ifBlank { event.tool } },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = ChatColors.primaryText,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "${event.tool} · $statusLabel",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ChatColors.secondaryText,
-                    )
-                }
-                Icon(
-                    imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                    contentDescription = null,
-                    tint = ChatColors.secondaryText,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-            AnimatedVisibility(visible = expanded) {
-                Column(
-                    modifier = Modifier.padding(top = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (event.argsJson.isNotBlank()) {
-                        Text(
-                            text = event.argsJson,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            color = ChatColors.secondaryText,
-                        )
-                    }
-                    if (event.error.isNotBlank()) {
-                        Text(
-                            text = event.error,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    } else if (event.output.isNotBlank()) {
-                        Text(
-                            text = event.output,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                            color = ChatColors.primaryText,
-                        )
-                    }
-                }
             }
         }
     }
@@ -671,4 +666,19 @@ private fun ApprovalCard(
             }
         }
     }
+}
+
+private const val DIVIDER_GAP_MS = 15L * 60L * 1000L
+
+private fun parseIsoMillis(ts: String?): Long? {
+    if (ts.isNullOrBlank()) return null
+    return runCatching { Instant.parse(ts).toEpochMilli() }.getOrNull()
+}
+
+private fun formatDividerIfNeeded(prevTs: String?, curTs: String?): String? {
+    val cur = parseIsoMillis(curTs) ?: return null
+    val prev = parseIsoMillis(prevTs)
+    if (prev != null && (cur - prev) < DIVIDER_GAP_MS) return null
+    val fmt = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
+    return fmt.format(Date(cur)).uppercase(Locale.getDefault())
 }

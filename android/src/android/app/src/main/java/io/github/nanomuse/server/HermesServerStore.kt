@@ -28,6 +28,10 @@ data class HermesServerState(
     val hasMore: Map<String, Boolean> = emptyMap(),
     val streams: Map<String, HermesStream> = emptyMap(),
     val pendingApprovals: List<HermesTimelineEvent.Approval> = emptyList(),
+    val activityTools: List<HermesActivityToolCall> = emptyList(),
+    val reminders: List<HermesReminderItem> = emptyList(),
+    val memories: List<HermesMemoryItem> = emptyList(),
+    val loadingProfileData: Boolean = false,
     val loadingThread: String? = null,
 ) {
     val activeEvents: List<HermesTimelineEvent> get() = events[activeThread].orEmpty()
@@ -36,6 +40,8 @@ data class HermesServerState(
     val activeHasMore: Boolean get() = hasMore[activeThread] == true
     val isActiveThreadWorking: Boolean
         get() = (status.isWorking && status.thread == activeThread) || activeStream != null
+    val mergedActivityTools: List<HermesActivityToolCall>
+        get() = HermesServerReducer.mergeActivityTools(activityTools, events, threads)
 }
 
 /**
@@ -241,6 +247,34 @@ object HermesServerReducer {
     ): List<HermesTimelineEvent.Approval> {
         val rest = list.filterNot { it.id == ev.id }
         return if (ev.isPending) rest + ev else rest
+    }
+
+    fun mergeActivityTools(
+        remote: List<HermesActivityToolCall>,
+        events: Map<String, List<HermesTimelineEvent>>,
+        threads: List<HermesThreadMeta>,
+    ): List<HermesActivityToolCall> {
+        val threadTitles = threads.associate { it.id to it.title }
+        val byKey = LinkedHashMap<String, HermesActivityToolCall>()
+
+        // Live/loaded timeline tool events take priority for freshest status & output
+        for ((threadId, list) in events) {
+            val title = threadTitles[threadId].orEmpty()
+            for (ev in list) {
+                if (ev is HermesTimelineEvent.Tool) {
+                    val item = HermesActivityToolCall.fromToolEvent(ev, sessionTitle = title)
+                    byKey[item.dedupKey] = item
+                }
+            }
+        }
+        for (item in remote) {
+            val key = item.dedupKey
+            val existing = byKey[key]
+            if (existing == null && byKey.values.none { it.id == item.id }) {
+                byKey[key] = item
+            }
+        }
+        return byKey.values.sortedByDescending { it.ts }
     }
 }
 
@@ -495,6 +529,42 @@ object HermesServerStore {
         scope.launch {
             runCatching { client.stopThread(threadId) }
                 .onFailure { err -> _state.update { it.copy(error = err.message) } }
+        }
+    }
+
+    fun refreshActivity(limit: Int = 100) {
+        val ctx = appContext ?: return
+        if (!HermesServerConfig.current(ctx).isConfigured) return
+        scope.launch {
+            runCatching { client.activity(limit = limit) }
+                .onSuccess { snap ->
+                    _state.update { st ->
+                        st.copy(
+                            activityTools = snap.toolCalls,
+                            pendingApprovals = if (snap.pending.isNotEmpty()) snap.pending else st.pendingApprovals,
+                        )
+                    }
+                }
+        }
+    }
+
+    fun refreshProfileData() {
+        val ctx = appContext ?: return
+        if (!HermesServerConfig.current(ctx).isConfigured) return
+        _state.update { it.copy(loadingProfileData = true) }
+        scope.launch {
+            val activityResult = runCatching { client.activity(limit = 100) }.getOrNull()
+            val remindersResult = runCatching { client.reminders() }.getOrNull()
+            val memoriesResult = runCatching { client.memories() }.getOrNull()
+            _state.update { st ->
+                st.copy(
+                    activityTools = activityResult?.toolCalls ?: st.activityTools,
+                    pendingApprovals = if (!activityResult?.pending.isNullOrEmpty()) activityResult!!.pending else st.pendingApprovals,
+                    reminders = remindersResult ?: st.reminders,
+                    memories = memoriesResult ?: st.memories,
+                    loadingProfileData = false,
+                )
+            }
         }
     }
 

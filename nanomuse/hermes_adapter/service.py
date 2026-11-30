@@ -375,7 +375,56 @@ class HermesMuseService(MuseService):
         return self.hermes_feed.feed(limit=limit)
 
     def activity(self, n: int = 100) -> dict[str, Any]:
-        return self.hermes_feed.activity(self.hermes_approvals.pending_views(), limit=n)
+        stored = self.hermes_state.list_recent_tool_calls(limit=n)
+        session_to_thread = {
+            sid: tid
+            for tid, sid in getattr(self.hermes_sessions, "_thread_to_session", {}).items()
+        }
+        merged: list[dict[str, Any]] = []
+        seen: set[str] = set()
+
+        for tc in stored:
+            key = str(tc.get("call_id") or tc.get("id") or "")
+            if key and key in seen:
+                continue
+            if key:
+                seen.add(key)
+            sid = str(tc.get("session_id") or "")
+            item = dict(tc)
+            item["thread_id"] = session_to_thread.get(sid, f"h_{sid}" if sid else MAIN_THREAD)
+            merged.append(item)
+
+        for thread in self.visible_threads():
+            for ev in reversed(thread.timeline.events):
+                if ev.get("type") != "tool":
+                    continue
+                key = str(ev.get("call_id") or ev.get("id") or "")
+                if key and key in seen:
+                    continue
+                if key:
+                    seen.add(key)
+                tname = str(ev.get("tool") or "tool")
+                summary = str(ev.get("summary") or "").strip()
+                output = str(ev.get("output") or "").strip()
+                merged.append({
+                    "id": str(ev.get("id") or key),
+                    "call_id": str(ev.get("call_id") or ""),
+                    "ts": str(ev.get("ts") or now_iso()),
+                    "thread_id": thread.id,
+                    "session_title": thread.title,
+                    "tool": tname,
+                    "title": summary[:120] if summary else tname,
+                    "summary": (output.splitlines()[0].strip() if output else summary)[:240],
+                    "output": output[:500],
+                    "status": str(ev.get("status") or "ok"),
+                })
+
+        merged.sort(key=lambda x: str(x.get("ts") or ""), reverse=True)
+        return self.hermes_feed.activity(
+            self.hermes_approvals.pending_views(),
+            limit=n,
+            tool_calls=merged[:n],
+        )
 
     def upcoming(self) -> dict[str, Any]:
         return self.hermes_goals_cron.upcoming()

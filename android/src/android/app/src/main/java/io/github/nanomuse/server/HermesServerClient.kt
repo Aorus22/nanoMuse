@@ -134,6 +134,19 @@ class HermesServerClient(
         obj.optBoolean("ok", true)
     }
 
+    suspend fun activity(limit: Int = 100): HermesActivitySnapshot = withContext(Dispatchers.IO) {
+        HermesActivitySnapshot.fromJson(getJson("/api/activity?n=$limit"))
+    }
+
+    suspend fun reminders(): List<HermesReminderItem> = withContext(Dispatchers.IO) {
+        val obj = getJson("/api/upcoming")
+        HermesReminderItem.listFromJson(obj.optJSONArray("reminders"))
+    }
+
+    suspend fun memories(): List<HermesMemoryItem> = withContext(Dispatchers.IO) {
+        HermesMemoryItem.listFromJson(getJsonArray("/api/memory"))
+    }
+
     fun connectWs(listener: WsListener): WsHandle {
         val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
             Thread(r, "hermes-ws-timer").apply { isDaemon = true }

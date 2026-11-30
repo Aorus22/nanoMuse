@@ -104,7 +104,12 @@ class HermesFeedBridge:
         items.sort(key=lambda x: str(x.get("ts") or ""), reverse=True)
         return items[:limit]
 
-    def activity(self, pending_approvals: list[dict[str, Any]], limit: int = 100) -> dict[str, Any]:
+    def activity(
+        self,
+        pending_approvals: list[dict[str, Any]],
+        limit: int = 100,
+        tool_calls: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
         entries = [
             {
                 "ts": item["ts"],
@@ -115,8 +120,18 @@ class HermesFeedBridge:
             }
             for item in self.feed(limit=limit)
         ]
+        for tc in tool_calls or []:
+            entries.append({
+                "ts": str(tc.get("ts") or now_iso()),
+                "event": "tool_call",
+                "tool": str(tc.get("tool") or "tool"),
+                "summary": str(tc.get("title") or tc.get("summary") or tc.get("tool") or "")[:200],
+                "decision": "allow",
+            })
+        entries.sort(key=lambda x: str(x.get("ts") or ""), reverse=True)
         return {
-            "entries": entries,
+            "entries": entries[:limit],
+            "tool_calls": (tool_calls or [])[:limit],
             "grants": [],
             "pending": pending_approvals,
             "ts": now_iso(),

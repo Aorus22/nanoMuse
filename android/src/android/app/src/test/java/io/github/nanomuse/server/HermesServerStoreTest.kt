@@ -210,4 +210,85 @@ class HermesServerStoreTest {
         )
         assertEquals(0, state.pendingApprovals.size)
     }
+
+    @Test
+    fun `activity snapshot parses tool calls and merges with live timeline events without duplicates`() {
+        val snapJson = JSONObject()
+            .put("ts", "2026-11-30T12:10:00Z")
+            .put(
+                "tool_calls",
+                JSONArray()
+                    .put(
+                        JSONObject()
+                            .put("id", "hm_10_tc_0")
+                            .put("call_id", "call_1")
+                            .put("ts", "2026-11-30T12:05:00Z")
+                            .put("thread_id", "main")
+                            .put("tool", "browser_navigate")
+                            .put("title", "Open browser to Google")
+                            .put("summary", "Opened browser and loaded Google")
+                            .put("status", "ok"),
+                    )
+                    .put(
+                        JSONObject()
+                            .put("id", "t_live")
+                            .put("ts", "2026-11-30T12:06:00Z")
+                            .put("thread_id", "main")
+                            .put("tool", "terminal")
+                            .put("title", "ls -la")
+                            .put("summary", "old summary")
+                            .put("status", "ok"),
+                    ),
+            )
+        val snap = HermesActivitySnapshot.fromJson(snapJson)
+        assertEquals(2, snap.toolCalls.size)
+
+        val liveEvent = HermesTimelineEvent.Tool(
+            id = "t_live",
+            ts = "2026-11-30T12:06:00Z",
+            thread = "main",
+            tool = "terminal",
+            title = "ls -la",
+            summary = "fresh output",
+            output = "fresh output",
+            status = HermesToolStatus.OK,
+        )
+        val state = HermesServerState(
+            threads = listOf(HermesThreadMeta(id = "main", title = "Main")),
+            events = mapOf("main" to listOf(liveEvent)),
+            activityTools = snap.toolCalls,
+        )
+        val merged = state.mergedActivityTools
+        assertEquals(2, merged.size)
+        assertEquals("t_live", merged[0].id)
+        assertEquals("fresh output", merged[0].summary)
+        assertEquals("hm_10_tc_0", merged[1].id)
+        assertEquals("browser_navigate", merged[1].tool)
+    }
+
+    @Test
+    fun `reminder and memory models parse hermes payloads`() {
+        val remArr = JSONArray().put(
+            JSONObject()
+                .put("id", "cron_1")
+                .put("name", "Morning Digest")
+                .put("text", "Summarize inbox")
+                .put("repeat", "0 9 * * *")
+                .put("status", "active"),
+        )
+        val reminders = HermesReminderItem.listFromJson(remArr)
+        assertEquals(1, reminders.size)
+        assertTrue(reminders.first().isActive)
+        assertEquals("0 9 * * *", reminders.first().repeat)
+
+        val memArr = JSONArray().put(
+            JSONObject()
+                .put("id", "hm_mem_1")
+                .put("content", "User prefers dark mode")
+                .put("source", "MEMORY.md"),
+        )
+        val memories = HermesMemoryItem.listFromJson(memArr)
+        assertEquals(1, memories.size)
+        assertEquals("MEMORY.md", memories.first().source)
+    }
 }

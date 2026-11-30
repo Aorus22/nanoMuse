@@ -1,5 +1,7 @@
 package io.github.nanomuse.ui.profile
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,21 +25,28 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.Widgets
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -103,8 +112,43 @@ fun AgentProfileScreen(
     onOpenSystemFile: (SystemFiles) -> Unit,
 ) {
     val context = LocalContext.current
+    val directCfg by io.github.nanomuse.server.HermesServerConfig.snapshot.collectAsState()
+    val hermesState by io.github.nanomuse.server.HermesServerStore.state.collectAsState()
     val soul by SoulStore.cachedMetadata.collectAsState()
-    val name = soul.name.trim().ifEmpty { stringResource(R.string.app_name) }
+    val name = if (directCfg.enabled) {
+        hermesState.profile?.name?.trim()?.ifEmpty { null }
+            ?: soul.name.trim().ifEmpty { stringResource(R.string.app_name) }
+    } else {
+        soul.name.trim().ifEmpty { stringResource(R.string.app_name) }
+    }
+    val mood = if (directCfg.enabled) {
+        when {
+            hermesState.authError || hermesState.status.state == "error" -> AgentMood.ERROR
+            hermesState.status.isWaiting || hermesState.pendingApprovals.isNotEmpty() -> AgentMood.WAITING
+            hermesState.status.isWorking -> AgentMood.WORKING
+            else -> AgentMood.IDLE
+        }
+    } else {
+        AgentMood.IDLE
+    }
+    val statusText = if (directCfg.enabled) {
+        when {
+            hermesState.authError -> stringResource(R.string.nm_server_auth_error)
+            hermesState.status.isWorking -> hermesState.status.detail.ifBlank { stringResource(R.string.nm_server_thinking) }
+            hermesState.connected -> stringResource(R.string.nm_profile_online)
+            else -> stringResource(R.string.nm_devices_off)
+        }
+    } else {
+        stringResource(R.string.nm_profile_online)
+    }
+
+    LaunchedEffect(directCfg.enabled) {
+        if (directCfg.enabled) {
+            io.github.nanomuse.server.HermesServerStore.ensureConnected(context)
+            io.github.nanomuse.server.HermesServerStore.refreshProfileData()
+        }
+    }
+
     var pane by rememberSaveable { mutableIntStateOf(0) }
     var penMenu by remember { mutableStateOf(false) }
     var share by remember { mutableStateOf(false) }
@@ -136,7 +180,7 @@ fun AgentProfileScreen(
                 )
                 Box(Modifier.align(Alignment.TopCenter)) {
                     AgentAvatar(
-                        mood = AgentMood.IDLE,
+                        mood = mood,
                         size = 72.dp,
                         contentDescription = stringResource(R.string.nm_avatar_content_description),
                         onClick = { penMenu = true },
@@ -173,10 +217,12 @@ fun AgentProfileScreen(
                                     onClick = { penMenu = false; io.github.nanomuse.avatar.OwnClip.clear() },
                                 )
                             }
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.nm_profile_avatar_studio), color = MaterialTheme.colorScheme.onSurfaceVariant) },
-                                onClick = { penMenu = false; onOpenAvatarStudio() },
-                            )
+                            if (!directCfg.enabled || hermesState.features.avatarStudio) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.nm_profile_avatar_studio), color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                                    onClick = { penMenu = false; onOpenAvatarStudio() },
+                                )
+                            }
                         }
                     }
                 }
@@ -184,27 +230,71 @@ fun AgentProfileScreen(
             Spacer(Modifier.height(10.dp))
             Text(name, fontSize = 21.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.height(2.dp))
-            Text(stringResource(R.string.nm_profile_online), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(statusText, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(18.dp))
 
             PaneSwitch(
                 selected = pane,
                 onSelect = { pane = it },
-                icons = listOf(Icons.AutoMirrored.Outlined.List, Icons.Outlined.VerifiedUser, Icons.Outlined.Schedule, Icons.Outlined.Fingerprint),
+                icons = listOf(
+                    Icons.AutoMirrored.Outlined.List,
+                    Icons.Outlined.VerifiedUser,
+                    Icons.Outlined.DesktopWindows,
+                    Icons.Outlined.Schedule,
+                    Icons.Outlined.Fingerprint,
+                ),
                 labels = listOf(
                     stringResource(R.string.nm_profile_pane_activity),
                     stringResource(R.string.nm_profile_pane_approvals),
+                    "Live Browser",
                     stringResource(R.string.nm_profile_pane_daily),
                     stringResource(R.string.nm_profile_pane_soul),
                 ),
             )
             Spacer(Modifier.height(20.dp))
 
-            when (pane) {
-                0 -> ActivityPane(chatRepository, onOpenSession)
-                1 -> ApprovalsPane(onOpenPermissions)
-                2 -> DailyPane(onOpenRoutines)
-                else -> SoulPane(name, onEditName, onOpenSystemFile)
+            if (directCfg.enabled) {
+                when (pane) {
+                    0 -> HermesActivityPane(
+                        tools = hermesState.mergedActivityTools,
+                        loading = hermesState.loadingProfileData,
+                        onOpenThread = { tid ->
+                            io.github.nanomuse.server.HermesServerStore.selectThread(tid)
+                            onBack()
+                        },
+                    )
+                    1 -> HermesApprovalsPane(
+                        pending = hermesState.pendingApprovals,
+                        onApprove = { id, scope ->
+                            io.github.nanomuse.server.HermesServerStore.decideApproval(id, approved = true, scopeChoice = scope)
+                        },
+                        onDeny = { id ->
+                            io.github.nanomuse.server.HermesServerStore.decideApproval(id, approved = false)
+                        },
+                    )
+                    2 -> HermesMonitorPane(
+                        serverUrl = directCfg.serverUrl,
+                        liveVncEnabled = hermesState.features.liveVnc,
+                    )
+                    3 -> HermesDailyPane(
+                        reminders = hermesState.reminders,
+                        loading = hermesState.loadingProfileData,
+                    )
+                    else -> HermesSoulMemoryPane(
+                        name = name,
+                        role = hermesState.profile?.role.orEmpty(),
+                        memories = hermesState.memories,
+                        loading = hermesState.loadingProfileData,
+                    )
+                }
+            } else {
+                when (pane) {
+                    0 -> ActivityPane(chatRepository, onOpenSession)
+                    1 -> ApprovalsPane(onOpenPermissions)
+                    2 -> EmptyNote(stringResource(R.string.nm_devices_off))
+                    3 -> DailyPane(onOpenRoutines)
+                    else -> SoulPane(name, onEditName, onOpenSystemFile)
+                }
             }
             Spacer(Modifier.height(32.dp))
         }
@@ -568,3 +658,331 @@ private fun FileCard(title: String, date: String, colors: List<Color>, modifier:
         Text(date, fontSize = 12.sp, color = Color.White.copy(alpha = 0.9f), modifier = Modifier.align(Alignment.BottomStart))
     }
 }
+
+// ── Hermes Server mode panes (5 tabs) ───────────────────────────────────────
+
+@Composable
+private fun HermesActivityPane(
+    tools: List<io.github.nanomuse.server.HermesActivityToolCall>,
+    loading: Boolean,
+    onOpenThread: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    when {
+        loading && tools.isEmpty() -> {
+            Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+            }
+        }
+        tools.isEmpty() -> EmptyNote(stringResource(R.string.nm_profile_activity_empty))
+        else -> {
+            val grouped = remember(tools) {
+                tools.groupBy { item ->
+                    val millis = parseHermesMillis(item.ts)
+                    if (millis != null) dayLabel(context, millis) else "Recent"
+                }
+            }
+            grouped.forEach { (label, items) ->
+                SectionLabel(label)
+                items.forEach { item ->
+                    val isBrowser = item.tool.contains("browser", ignoreCase = true) || item.tool.contains("web", ignoreCase = true)
+                    val isTerminal = item.tool.contains("terminal", ignoreCase = true) || item.tool.contains("shell", ignoreCase = true)
+                    val badgeBg = if (isBrowser) Color(0xFF1A3A6E) else Color(0xFF7B7F94)
+                    val badgeTint = if (isBrowser) Color(0xFF72B4FF) else Color.White
+                    val icon = when {
+                        isBrowser -> Icons.Outlined.Language
+                        isTerminal -> Icons.Outlined.Terminal
+                        else -> Icons.Outlined.Widgets
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenThread(item.threadId) }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(if (isBrowser) RoundedCornerShape(10.dp) else CircleShape)
+                                .background(badgeBg),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(icon, contentDescription = null, tint = badgeTint, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = item.title.ifBlank { item.tool },
+                                fontSize = 16.sp,
+                                lineHeight = 21.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val subtitle = item.summary.ifBlank { item.tool }
+                            if (subtitle.isNotBlank() && subtitle != item.title) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = subtitle,
+                                    fontSize = 14.sp,
+                                    lineHeight = 19.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            val millis = parseHermesMillis(item.ts)
+                            if (millis != null) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = timeLabel(millis),
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun HermesApprovalsPane(
+    pending: List<io.github.nanomuse.server.HermesTimelineEvent.Approval>,
+    onApprove: (id: String, scope: String) -> Unit,
+    onDeny: (id: String) -> Unit,
+) {
+    if (pending.isEmpty()) {
+        EmptyNote(stringResource(R.string.nm_profile_approvals_empty))
+        return
+    }
+    SectionLabel(stringResource(R.string.nm_profile_pane_approvals))
+    pending.forEach { ev ->
+        Surface(
+            color = MuseTones.surface,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = ev.summary.ifBlank { ev.tool },
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (ev.purpose.isNotBlank()) {
+                    Text(
+                        text = ev.purpose,
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = { onApprove(ev.id, ev.grantOptions.firstOrNull() ?: "once") },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(stringResource(R.string.nm_server_approval_allow_once))
+                    }
+                    OutlinedButton(
+                        onClick = { onDeny(ev.id) },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(stringResource(R.string.nm_server_approval_deny))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HermesMonitorPane(
+    serverUrl: String,
+    liveVncEnabled: Boolean,
+) {
+    val context = LocalContext.current
+    val normalized = io.github.nanomuse.server.HermesServerConfig.normalizeUrl(serverUrl)
+    val vncUrl = if (normalized.isNotBlank()) "$normalized/vnc" else ""
+    SectionLabel("Live Browser")
+    Surface(
+        color = MuseTones.surface,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Outlined.DesktopWindows,
+                    contentDescription = null,
+                    tint = MuseTones.action,
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "Hermes Live VNC",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = if (liveVncEnabled) "Display aktif di server" else "Live VNC tidak aktif di server",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (vncUrl.isNotBlank() && liveVncEnabled) {
+                Button(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(vncUrl)))
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Buka Live Browser")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HermesDailyPane(
+    reminders: List<io.github.nanomuse.server.HermesReminderItem>,
+    loading: Boolean,
+) {
+    when {
+        loading && reminders.isEmpty() -> {
+            Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+            }
+        }
+        reminders.isEmpty() -> EmptyNote(stringResource(R.string.nm_profile_daily_empty))
+        else -> {
+            SectionLabel(stringResource(R.string.nm_profile_pane_daily))
+            reminders.forEach { r ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(MuseTones.fill),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Outlined.Schedule, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = r.name.ifBlank { r.text },
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val meta = listOfNotNull(
+                            r.repeat.takeIf { it.isNotBlank() },
+                            r.at.takeIf { it.isNotBlank() },
+                            r.status.takeIf { !r.isActive },
+                        ).joinToString(" · ")
+                        if (meta.isNotBlank()) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(meta, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HermesSoulMemoryPane(
+    name: String,
+    role: String,
+    memories: List<io.github.nanomuse.server.HermesMemoryItem>,
+    loading: Boolean,
+) {
+    SectionLabel(name)
+    if (role.isNotBlank()) {
+        Text(
+            text = role,
+            fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+    }
+    Spacer(Modifier.height(8.dp))
+    SectionLabel(stringResource(R.string.nm_profile_card_memory))
+    when {
+        loading && memories.isEmpty() -> {
+            Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+            }
+        }
+        memories.isEmpty() -> EmptyNote("Belum ada memory tersimpan di Hermes.")
+        else -> {
+            memories.forEach { m ->
+                Surface(
+                    color = MuseTones.surface,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = m.content,
+                            fontSize = 14.sp,
+                            lineHeight = 19.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        if (m.source.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = m.source,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun parseHermesMillis(ts: String?): Long? {
+    if (ts.isNullOrBlank()) return null
+    return runCatching { java.time.Instant.parse(ts).toEpochMilli() }.getOrNull()
+}
+

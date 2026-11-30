@@ -493,6 +493,7 @@ fun NanoMuseHome(
                             bottomBarHeight = bottom,
                             onOpenDrawer = { openDrawer() },
                             onOpenServerSettings = { navController.safeNavigate(io.github.nanomuse.ui.server.ROUTE_HERMES_SERVER) },
+                            onOpenAgentProfile = { navController.safeNavigate(io.github.nanomuse.ui.profile.ROUTE_AGENT_PROFILE) },
                         )
                     } else if (sid != null && deviceChatId == null) {
                         ChatScreen(
