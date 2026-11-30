@@ -25,9 +25,9 @@ from nanomuse.server.events import MAIN_THREAD, Timeline, now_iso
 from nanomuse.server.service import MuseService, Thread
 
 HERMES_FEATURES: dict[str, bool] = {
-    "cloud": False,
-    "sync": False,
-    "devices": False,
+    "cloud": True,
+    "sync": True,
+    "devices": True,
     "contacts": False,
     "calendar": False,
     "avatar_studio": False,
@@ -217,8 +217,12 @@ class HermesMuseService(MuseService):
             )
         except Exception as exc:
             logger.warning("Hermes initial connect deferred ({}); will retry on first turn", exc)
-        self._started = True
+        # MuseService's own steps — tools, the Cloud account and hub, conversation sync, the
+        # goal scheduler. Overriding start() without them left the runtime out of the hub and
+        # out of the account's conversation sync: the phone saw no `aorus` device to send a
+        # turn to, and the web console never saw the phone's chat.
         self.starting = ""
+        await super().start()
 
     async def stop(self) -> None:
         for t in list(self._bg_tasks):
@@ -231,7 +235,8 @@ class HermesMuseService(MuseService):
         await self.hermes_client.stop()
         for thread in self.threads.values():
             thread.timeline.flush()
-        self._started = False
+        self.starting = ""
+        await super().stop()
 
     # ------------------------------------------------------------------ messaging & threads
     def send(

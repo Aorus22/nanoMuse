@@ -44,6 +44,7 @@ class HermesSessionBridge:
         self.thread_to_stored_sid: dict[str, str] = {}
         self._streams: dict[str, ActiveStream] = {}
         self._open_tools: dict[tuple[str, str], str] = {}
+        self._last_interim: dict[str, str] = {}
         self._unsubscribe = self._client.on_event(self._handle_hermes_event)
 
     def close(self) -> None:
@@ -157,24 +158,40 @@ class HermesSessionBridge:
         })
         return stream
 
+    def _discard_stream(self, thread_id: str) -> str:
+        """Close any in-progress live stream without emitting a duplicate assistant bubble."""
+        stream = self._streams.pop(thread_id, None)
+        if stream is None:
+            return ""
+        self._bus.publish({
+            "kind": "stream_end",
+            "thread": thread_id,
+            "id": stream.event_id,
+            "discard": True,
+        })
+        return stream.thinking.strip()
+
     def _finalize_stream(self, thread_id: str, final_text: str | None = None) -> None:
         stream = self._streams.pop(thread_id, None)
+        last_interim = self._last_interim.pop(thread_id, "")
         text = (
             final_text.strip()
             if final_text is not None and final_text.strip()
             else (stream.text.strip() if stream else "")
         )
+        # Avoid duplicating a reply that was already emitted verbatim by message.interim
+        is_dup = bool(text and last_interim and text == last_interim)
         if stream is not None:
             end: dict[str, Any] = {
                 "kind": "stream_end",
                 "thread": thread_id,
                 "id": stream.event_id,
             }
-            if not text:
+            if not text or is_dup:
                 end["discard"] = True
             self._bus.publish(end)
 
-        if not text and not (stream and stream.thinking.strip()):
+        if is_dup or (not text and not (stream and stream.thinking.strip())):
             return
 
         tl: Timeline = self._get_timeline(thread_id)
@@ -242,13 +259,19 @@ class HermesSessionBridge:
 
         if ev_type == "message.interim":
             text = str(payload.get("text") or "").strip()
+            reasoning = self._discard_stream(thread_id)
             if text:
+                self._last_interim[thread_id] = text
                 tl: Timeline = self._get_timeline(thread_id)
-                ev = tl.add({"type": "assistant", "text": text})
+                ev_data: dict[str, Any] = {"type": "assistant", "text": text}
+                if reasoning:
+                    ev_data["reasoning"] = reasoning
+                ev = tl.add(ev_data)
                 self._bus.publish({"kind": "event", "event": ev})
             return
 
         if ev_type in {"tool.start", "tool.call"}:
+            self._discard_stream(thread_id)
             tool_name = str(payload.get("name") or payload.get("tool") or "tool")
             call_id = str(payload.get("tool_id") or payload.get("call_id") or payload.get("id") or new_id("tc"))
             args = payload.get("args") or payload.get("arguments") or {}
