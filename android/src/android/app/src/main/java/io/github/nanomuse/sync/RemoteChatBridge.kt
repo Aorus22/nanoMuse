@@ -17,7 +17,7 @@ class RemoteChatBridge(
     private val host: Host,
     private val newTask: (Device, String, String) -> Task,
 ) {
-    enum class Issue { AMBIGUOUS, OFFLINE, ATTACHMENTS, BUSY, FAILED }
+    enum class Issue { AMBIGUOUS, OFFLINE, ATTACHMENTS, BUSY, FAILED, NO_SERVER }
     interface Task {
         val text: String
         val blocks: List<AssistantBlock>
@@ -55,12 +55,29 @@ class RemoteChatBridge(
         val route = RemoteDeviceRoute.resolve(text, devices)
         if (route == RemoteDeviceRoute.None) return false
         if (route !is RemoteDeviceRoute.Selected) return refuse(text, Issue.AMBIGUOUS)
-        if (host.busy || compacting) return refuse(text, Issue.BUSY)
-        if (!route.device.online) return refuse(text, Issue.OFFLINE, route.device.name)
-        if (attachments) return refuse(text, Issue.ATTACHMENTS)
-        if (route.text.isBlank()) { host.restoreDraft(text); return true }
+        return dispatch(route.device, route.text, text, attachments, compacting)
+    }
+
+    /**
+     * The whole turn on [device] without a mention in the text: what *Settings → Devices → Run the
+     * chat on* sends. Same refusals, same saved rows, same Stop; the message stays as typed.
+     */
+    /** *Run the chat on a server* with nothing to run it on: refuse, never fall back to this phone. */
+    fun refuseNoServer(text: String): Boolean = refuse(text, Issue.NO_SERVER)
+
+    fun sendTo(device: Device, text: String, attachments: Boolean, compacting: Boolean): Boolean {
+        val prompt = text.trim()
+        if (prompt.isBlank()) return false
+        return dispatch(device, prompt, text, attachments, compacting)
+    }
+
+    private fun dispatch(device: Device, prompt: String, original: String, attachments: Boolean, compacting: Boolean): Boolean {
+        if (host.busy || compacting) return refuse(original, Issue.BUSY)
+        if (!device.online) return refuse(original, Issue.OFFLINE, device.name)
+        if (attachments) return refuse(original, Issue.ATTACHMENTS)
+        if (prompt.isBlank()) { host.restoreDraft(original); return true }
         val id = UUID.randomUUID().toString()
-        val run = Active(id, newTask(route.device, route.text, id))
+        val run = Active(id, newTask(device, prompt, id))
         active = run
         host.setBusy(true)
         host.clearDraft()
@@ -70,7 +87,7 @@ class RemoteChatBridge(
             var taskReturned = false
             try {
                 sessionId = host.session()
-                host.user(sessionId, text)
+                host.user(sessionId, original)
                 userShown = true
                 host.started(sessionId)
                 host.show(id, run.task)
@@ -80,7 +97,7 @@ class RemoteChatBridge(
                 run.task.stop()
                 throw e
             } catch (_: Exception) {
-                host.error(Issue.FAILED, route.device.name)
+                host.error(Issue.FAILED, device.name)
             } finally {
                 withContext(NonCancellable) {
                     var saved = false
@@ -89,9 +106,9 @@ class RemoteChatBridge(
                             host.finish(sessionId, id, run.task)
                             saved = true
                         }
-                        else host.restoreDraft(text)
+                        else host.restoreDraft(original)
                     } catch (_: Exception) {
-                        host.error(Issue.FAILED, route.device.name)
+                        host.error(Issue.FAILED, device.name)
                     } finally {
                         if (userShown && sessionId != null) {
                             host.ended(sessionId, saved && taskReturned && !run.task.failed && !run.task.stopped)

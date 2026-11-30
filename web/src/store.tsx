@@ -165,6 +165,10 @@ export interface AppState {
    * stays lite.
    */
   lite: boolean;
+  /** active backend engine ("native" | "hermes") */
+  engine: "native" | "hermes";
+  /** optional feature flags from /api/state */
+  features: Record<string, boolean>;
 }
 
 type Action =
@@ -253,6 +257,8 @@ const initial: AppState = {
   studio: null,
   working: {},
   firstrun: null,
+  engine: "native",
+  features: {},
 };
 
 function upsertApproval(list: ApprovalEvent[], ev: TimelineEvent): ApprovalEvent[] {
@@ -338,6 +344,8 @@ function reducer(state: AppState, action: Action): AppState {
         holds: (s.holds ?? []).map(normalizeEvent),
         working: liveWorking(s.working),
         firstrun: s.firstrun ?? state.firstrun,
+        engine: s.engine ?? state.engine,
+        features: s.features ?? state.features,
       };
     }
     case "connection":

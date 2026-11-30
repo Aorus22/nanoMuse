@@ -979,6 +979,14 @@
     <string name="nm_devices_forget">Kalimutan</string>
     <string name="nm_devices_forget_sub">Alisin ang device na ito sa listahan. Babalik ito sa susunod na mag-sign in ito gamit ang account na ito.</string>
     <string name="nm_devices_how">Sa isang chat, hilingin lang: “sa Mac ko, ilista ang downloads folder”, “sabihin sa PC ko na i-build ang proyekto at ipadala sa akin ang log”. Lumalabas sa teleponong ito ang mga pag-apruba.</string>
+    <string name="nm_run_on_title">Patakbuhin ang chat sa</string>
+    <string name="nm_run_on_intro">Saan gumagawa ang agent. Sa isang server, ipinapakita lang ng teleponong ito ang usapan: sa device na iyon tumatakbo ang turn, sa parehong runtime na pinapagana ng web console, at doon nananatili ang mga file, shell at tool nito.</string>
+    <string name="nm_run_on_local">Teleponong ito</string>
+    <string name="nm_run_on_local_sub">Dito tumatakbo ang agent, gamit ang mga file at app ng teleponong ito.</string>
+    <string name="nm_run_on_server">Isang server</string>
+    <string name="nm_run_on_auto">Kahit anong computer na online</string>
+    <string name="nm_run_on_none">Walang ibang device ng account na ito ang makakakuha ng turn</string>
+    <string name="nm_run_on_hint">Para sa pangunahing chat. Ang mensaheng nagsisimula sa @ ay pupunta pa rin sa device na pinangalanan. Dapat online ang server; kung hindi, tatanggihan ang turn sa halip na tumakbo dito.</string>
 
     <!-- 0.1.21: hub and coding errors in words; the devices row when the relay refuses -->
     <string name="nm_hub_err_disconnected">Hindi konektado sa hub ngayon.</string>

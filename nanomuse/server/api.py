@@ -494,7 +494,15 @@ class AskDeviceBody(BaseModel):
 
 # ----------------------------------------------------------------------------- app factory
 def create_app(settings: Settings, service: MuseService | None = None) -> FastAPI:
-    svc = service or MuseService(settings)
+    if service is None:
+        from nanomuse.hermes_adapter import HermesMuseService, hermes_engine_enabled
+
+        svc: MuseService = (
+            HermesMuseService(settings) if hermes_engine_enabled(settings) else MuseService(settings)
+        )
+    else:
+        svc = service
+    is_hermes = getattr(svc, "engine", "native") == "hermes"
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -654,11 +662,12 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
         thread_id: str, limit: int = Query(200, ge=1, le=1000), before: str | None = None
     ) -> dict[str, Any]:
         thread = _thread_or_404(thread_id)
-        events = thread.timeline.tail(limit, before)
+        tl = svc.timeline(thread.id)
+        events = tl.tail(limit, before)
         return {
             "thread": thread.meta(),
             "events": events,
-            "has_more": len(thread.timeline.events) > len(events),
+            "has_more": len(tl.events) > len(events),
         }
 
     @app.post("/api/threads/{thread_id}/send", dependencies=dep)
@@ -702,10 +711,27 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
     async def list_goals(
         status: str | None = None, category: str | None = None
     ) -> list[dict[str, Any]]:
+        if is_hermes:
+            goals = svc.hermes_goals_cron.list_goals()  # type: ignore[attr-defined]
+            if status:
+                goals = [g for g in goals if g.get("status") == status]
+            if category:
+                goals = [g for g in goals if g.get("category") == category]
+            return goals
         return [goal_to_dict(g) for g in svc.app.goals.list(status, category)]
 
     @app.post("/api/goals", dependencies=dep)
     async def create_goal(body: GoalBody) -> dict[str, Any]:
+        if is_hermes:
+            goal = svc.hermes_goals_cron.create_goal(  # type: ignore[attr-defined]
+                body.title,
+                description=body.description,
+                steps=[s for s in body.steps if s.strip()],
+                category=body.category,
+                check_in=body.check_in,
+            )
+            svc.bus.publish({"kind": "goals"})
+            return goal
         try:
             goal = svc.app.goals.create(
                 body.title,
@@ -722,10 +748,23 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
 
     @app.get("/api/goals/{goal_id}", dependencies=dep)
     async def get_goal(goal_id: str) -> dict[str, Any]:
+        if is_hermes:
+            goal = svc.hermes_goals_cron.get_goal(goal_id)  # type: ignore[attr-defined]
+            if goal is None:
+                raise HTTPException(404, "no such goal")
+            return goal
         return goal_to_dict(_goal_or_404(goal_id))
 
     @app.patch("/api/goals/{goal_id}", dependencies=dep)
     async def patch_goal(goal_id: str, body: GoalPatch) -> dict[str, Any]:
+        if is_hermes:
+            updated = svc.hermes_goals_cron.update_goal(  # type: ignore[attr-defined]
+                goal_id, body.model_dump(exclude_none=True)
+            )
+            if updated is None:
+                raise HTTPException(404, "no such goal")
+            svc.bus.publish({"kind": "goals"})
+            return updated
         _goal_or_404(goal_id)
         store = svc.app.goals
         try:
@@ -800,6 +839,11 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
 
     @app.delete("/api/goals/{goal_id}", dependencies=dep)
     async def delete_goal(goal_id: str) -> dict[str, Any]:
+        if is_hermes:
+            if not svc.hermes_goals_cron.delete_goal(goal_id):  # type: ignore[attr-defined]
+                raise HTTPException(404, "no such goal")
+            svc.bus.publish({"kind": "goals"})
+            return {"ok": True}
         if not svc.app.goals.delete(goal_id):
             raise HTTPException(404, "no such goal")
         svc.bus.publish({"kind": "goals"})
@@ -809,10 +853,19 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
     @app.get("/api/reminders", dependencies=dep)
     async def list_reminders(all: bool = False) -> list[dict[str, Any]]:  # noqa: A002
         """Active reminders and routines, soonest first; ``?all=1`` adds recently finished ones."""
+        if is_hermes:
+            items = svc.hermes_goals_cron.list_reminders()  # type: ignore[attr-defined]
+            return items if all else [r for r in items if r.get("status") == "active"]
         return [r.to_dict() for r in svc.app.reminders.list(None if all else "active")]
 
     @app.post("/api/reminders", dependencies=dep)
     async def create_reminder(body: ReminderBody) -> dict[str, Any]:
+        if is_hermes:
+            item = svc.hermes_goals_cron.create_reminder(  # type: ignore[attr-defined]
+                text=body.text, at=body.at, repeat=body.repeat, kind=body.kind
+            )
+            svc.bus.publish({"kind": "reminders"})
+            return item
         try:
             item = svc.create_reminder(
                 body.text, at=body.at, repeat=body.repeat, kind=body.kind, thread=body.thread
@@ -824,6 +877,8 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
     @app.post("/api/reminders/{reminder_id}/fire", dependencies=dep)
     async def fire_reminder(reminder_id: str) -> dict[str, Any]:
         """Deliver it now instead of waiting for its time."""
+        if is_hermes:
+            return svc.hermes_goals_cron.fire_reminder(reminder_id)  # type: ignore[attr-defined]
         try:
             return svc.fire_reminder(reminder_id).to_dict()
         except KeyError as exc:
@@ -833,6 +888,11 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
 
     @app.delete("/api/reminders/{reminder_id}", dependencies=dep)
     async def cancel_reminder(reminder_id: str) -> dict[str, Any]:
+        if is_hermes:
+            if not svc.hermes_goals_cron.cancel_reminder(reminder_id):  # type: ignore[attr-defined]
+                raise HTTPException(404, "no such reminder")
+            svc.bus.publish({"kind": "reminders"})
+            return {"id": reminder_id, "status": "cancelled"}
         item = svc.cancel_reminder(reminder_id)
         if item is None:
             if svc.app.reminders.get(reminder_id) is None:
@@ -926,12 +986,18 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
     # ------------------------------------------------------------------ memory
     @app.get("/api/memory", dependencies=dep)
     async def list_memory() -> list[dict[str, Any]]:
+        if is_hermes:
+            return svc.hermes_memory.list_memories()  # type: ignore[attr-defined]
         if svc.app.memory is None:
             return []
         return [m.__dict__ for m in svc.app.memory.all()]
 
     @app.post("/api/memory", dependencies=dep)
     async def add_memory(body: MemoryBody) -> dict[str, Any]:
+        if is_hermes:
+            item = svc.hermes_memory.add_memory(body.content, body.category or "profile")  # type: ignore[attr-defined]
+            svc.bus.publish({"kind": "memory"})
+            return item
         if svc.app.memory is None:
             raise HTTPException(400, "memory is disabled")
         item = svc.app.memory.add(body.content, body.category or "profile", source="user")
@@ -940,6 +1006,11 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
 
     @app.delete("/api/memory/{memory_id}", dependencies=dep)
     async def forget_memory(memory_id: str) -> dict[str, Any]:
+        if is_hermes:
+            if not svc.hermes_memory.delete_memory(memory_id):  # type: ignore[attr-defined]
+                raise HTTPException(404, "no such memory")
+            svc.bus.publish({"kind": "memory"})
+            return {"ok": True}
         if svc.app.memory is None or not svc.app.memory.forget(memory_id):
             raise HTTPException(404, "no such memory")
         svc.bus.publish({"kind": "memory"})
@@ -1781,7 +1852,24 @@ def create_app(settings: Settings, service: MuseService | None = None) -> FastAP
 
     @app.get("/api/vault", dependencies=dep)
     async def vault_names() -> list[str]:
+        if is_hermes:
+            return svc.hermes_connections.secret_names()  # type: ignore[attr-defined]
         return svc.app.vault.names()
+
+    @app.get("/api/hermes/status", dependencies=dep)
+    async def hermes_status() -> dict[str, Any]:
+        if not is_hermes:
+            return {"enabled": False, "engine": "native"}
+        return {
+            "enabled": True,
+            "engine": "hermes",
+            "connected": svc.hermes_client.connected,  # type: ignore[attr-defined]
+            "transport": svc.hermes_client.active_transport,  # type: ignore[attr-defined]
+            "browser": svc.hermes_browser.state.to_dict(),  # type: ignore[attr-defined]
+            "channels": svc.hermes_channels.channels_view(),  # type: ignore[attr-defined]
+            "model": svc.hermes_connections.model_summary(),  # type: ignore[attr-defined]
+            "mcp_servers": svc.hermes_connections.mcp_servers(),  # type: ignore[attr-defined]
+        }
 
     @app.put("/api/vault/{name}", dependencies=dep)
     async def vault_set(name: str, body: SecretBody) -> list[str]:

@@ -1306,6 +1306,10 @@ export interface StateSnapshot {
   working?: WorkingPresence[];
   /** the first conversation (contract C4); absent on an older runtime */
   firstrun?: FirstRunView;
+  /** backend engine identifier ("native" | "hermes") */
+  engine?: "native" | "hermes";
+  /** optional feature flags emitted by the runtime to hide unsupported tabs/cards */
+  features?: Record<string, boolean>;
 }
 
 /** The first conversation's phases: `none → ask_user_name → ask_agent_name → named → done`. */

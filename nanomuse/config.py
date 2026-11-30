@@ -714,6 +714,7 @@ class ServerSettings(BaseModel):
 
 
 class Settings(BaseModel):
+    engine: str = "native"
     data_dir: Path = DEFAULT_DATA_DIR
     log_level: str = "INFO"
     llm: LLMSettings = Field(default_factory=LLMSettings)

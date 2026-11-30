@@ -979,6 +979,14 @@
     <string name="nm_devices_forget">Vergessen</string>
     <string name="nm_devices_forget_sub">Nimmt dieses Gerät von der Liste. Es kommt zurück, sobald es sich wieder mit diesem Konto anmeldet.</string>
     <string name="nm_devices_how">Bitte einfach im Chat: „auf meinem Mac den Downloads-Ordner auflisten“, „sag meinem PC, er soll das Projekt bauen und mir das Log schicken“. Freigaben erscheinen auf diesem Telefon.</string>
+    <string name="nm_run_on_title">Chat ausführen auf</string>
+    <string name="nm_run_on_intro">Wo der Agent arbeitet. Auf einem Server zeigt dieses Telefon nur das Gespräch: der Turn läuft auf jenem Gerät, derselben Laufzeit, die auch die Web-Konsole steuert, und dessen Dateien, Shell und Werkzeuge bleiben dort.</string>
+    <string name="nm_run_on_local">Dieses Telefon</string>
+    <string name="nm_run_on_local_sub">Der Agent läuft hier, mit den Dateien und Apps dieses Telefons.</string>
+    <string name="nm_run_on_server">Ein Server</string>
+    <string name="nm_run_on_auto">Ein beliebiger Computer, der online ist</string>
+    <string name="nm_run_on_none">Kein anderes Gerät dieses Kontos kann einen Turn übernehmen</string>
+    <string name="nm_run_on_hint">Gilt für den Haupt-Chat. Eine Nachricht, die mit @ beginnt, geht weiterhin an das genannte Gerät. Der Server muss online sein; ist er es nicht, wird der Turn abgelehnt statt hier zu laufen.</string>
 
     <!-- 0.1.21: hub and coding errors in words; the devices row when the relay refuses -->
     <string name="nm_hub_err_disconnected">Gerade nicht mit dem Hub verbunden.</string>

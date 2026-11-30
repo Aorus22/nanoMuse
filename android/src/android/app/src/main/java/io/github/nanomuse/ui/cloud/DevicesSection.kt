@@ -29,6 +29,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.openminis.app.R
 import io.github.nanomuse.hub.Hub
+import io.github.nanomuse.hub.ServerMode
 import io.github.nanomuse.ui.home.MuseTones
 import io.github.nanomuse.ui.muse.MuseCaption
 import io.github.nanomuse.ui.muse.MuseCard
@@ -165,6 +167,8 @@ fun DevicesSection(
     DeviceConversationPanel(others)
     if (onAsk != null && others.any { it.online }) MuseCaption(stringResource(R.string.nm_devices_ask_hint))
     MuseGap()
+    RunOnSection(others)
+    MuseGap()
     MuseCard {
         MuseRow(
             title = stringResource(R.string.nm_devices_web),
@@ -205,6 +209,85 @@ fun DevicesSection(
             dismissButton = { TextButton(onClick = { editName = false }) { Text(stringResource(android.R.string.cancel)) } },
         )
     }
+}
+
+/**
+ * Where the chat runs: on this phone, or on one of the account's devices — the same runtime the
+ * web console drives. *Server* keeps the agent off the phone; the picked device answers and this
+ * phone only shows the conversation ([ServerMode]).
+ */
+@Composable
+private fun RunOnSection(others: List<io.github.nanomuse.hub.Device>) {
+    val context = LocalContext.current
+    val able = ServerMode.candidates(others)
+    var mode by remember { mutableStateOf(ServerMode.mode(context)) }
+    var picked by remember { mutableStateOf(ServerMode.serverDeviceId(context)) }
+    // A picked device that left the account falls back to "any computer".
+    if (picked.isNotBlank() && able.none { it.id == picked }) picked = ""
+
+    MuseSectionLabel(stringResource(R.string.nm_run_on_title))
+    MuseCard {
+        Text(
+            text = stringResource(R.string.nm_run_on_intro),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(16.dp),
+        )
+        MuseRowDivider(inset = 16.dp)
+        MuseRow(
+            title = stringResource(R.string.nm_run_on_local),
+            value = stringResource(R.string.nm_run_on_local_sub),
+            chevron = false,
+            onClick = { mode = ServerMode.Mode.LOCAL; ServerMode.setMode(context, mode) },
+            trailing = {
+                RadioButton(
+                    selected = mode == ServerMode.Mode.LOCAL,
+                    onClick = { mode = ServerMode.Mode.LOCAL; ServerMode.setMode(context, mode) },
+                )
+            },
+        )
+        MuseRowDivider(inset = 16.dp)
+        MuseRow(
+            title = stringResource(R.string.nm_run_on_server),
+            value = when {
+                able.isEmpty() -> stringResource(R.string.nm_run_on_none)
+                picked.isNotBlank() -> able.first { it.id == picked }.name
+                else -> stringResource(R.string.nm_run_on_auto)
+            },
+            chevron = false,
+            onClick = { mode = ServerMode.Mode.SERVER; ServerMode.setMode(context, mode) },
+            trailing = {
+                RadioButton(
+                    selected = mode == ServerMode.Mode.SERVER,
+                    enabled = able.isNotEmpty(),
+                    onClick = { mode = ServerMode.Mode.SERVER; ServerMode.setMode(context, mode) },
+                )
+            },
+        )
+        if (able.size > 1) {
+            MuseRowDivider(inset = 16.dp)
+            able.forEach { d ->
+                MuseRow(
+                    title = d.name,
+                    icon = if (d.isPhone) Icons.Outlined.PhoneAndroid else Icons.Outlined.Computer,
+                    value = listOf(
+                        d.os,
+                        if (d.online) stringResource(R.string.nm_devices_online) else stringResource(R.string.nm_devices_offline),
+                    ).filter { it.isNotBlank() }.joinToString(" · "),
+                    chevron = false,
+                    onClick = { picked = d.id; ServerMode.setServerDeviceId(context, d.id) },
+                    trailing = {
+                        RadioButton(
+                            selected = picked == d.id,
+                            enabled = mode == ServerMode.Mode.SERVER,
+                            onClick = { picked = d.id; ServerMode.setServerDeviceId(context, d.id) },
+                        )
+                    },
+                )
+            }
+        }
+    }
+    MuseCaption(stringResource(R.string.nm_run_on_hint))
 }
 
 /** A label over the name, so a long name has the whole width. */

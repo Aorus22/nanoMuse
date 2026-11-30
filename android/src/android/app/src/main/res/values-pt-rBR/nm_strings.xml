@@ -980,6 +980,14 @@
     <string name="nm_devices_forget">Esquecer</string>
     <string name="nm_devices_forget_sub">Tira este dispositivo da lista. Ele volta na próxima vez que entrar com esta conta.</string>
     <string name="nm_devices_how">Em uma conversa, basta pedir: “no meu Mac, liste a pasta de downloads”, “diga ao meu PC para compilar o projeto e me mandar o log”. As aprovações aparecem neste celular.</string>
+    <string name="nm_run_on_title">Executar o chat em</string>
+    <string name="nm_run_on_intro">Onde o agente trabalha. Num servidor, este telefone só mostra a conversa: o turno roda naquele dispositivo, o mesmo runtime que o console web controla, e os arquivos, o shell e as ferramentas ficam lá.</string>
+    <string name="nm_run_on_local">Este telefone</string>
+    <string name="nm_run_on_local_sub">O agente roda aqui, com os arquivos e apps deste telefone.</string>
+    <string name="nm_run_on_server">Um servidor</string>
+    <string name="nm_run_on_auto">Qualquer computador que esteja online</string>
+    <string name="nm_run_on_none">Nenhum outro dispositivo desta conta pode assumir um turno</string>
+    <string name="nm_run_on_hint">Vale para o chat principal. Uma mensagem que começa com @ continua indo para o dispositivo que ela nomeia. O servidor precisa estar online; se não estiver, o turno é recusado em vez de rodar aqui.</string>
 
     <!-- 0.1.21: hub and coding errors in words; the devices row when the relay refuses -->
     <string name="nm_hub_err_disconnected">Sem conexão com o hub agora.</string>

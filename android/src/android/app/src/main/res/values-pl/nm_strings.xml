@@ -987,6 +987,14 @@
     <string name="nm_devices_forget">Zapomnij</string>
     <string name="nm_devices_forget_sub">Usuwa to urządzenie z listy. Wróci, gdy następnym razem zaloguje się tym kontem.</string>
     <string name="nm_devices_how">W czacie po prostu poproś: „na moim Macu wypisz folder pobranych”, „niech mój PC zbuduje projekt i przyśle mi log”. Zgody pojawiają się na tym telefonie.</string>
+    <string name="nm_run_on_title">Uruchamiaj czat na</string>
+    <string name="nm_run_on_intro">Gdzie pracuje agent. Na serwerze ten telefon tylko pokazuje rozmowę: tura biegnie na tamtym urządzeniu, tej samej maszynie czasu działania, którą steruje konsola web, a jego pliki, powłoka i narzędzia zostają tam.</string>
+    <string name="nm_run_on_local">Ten telefon</string>
+    <string name="nm_run_on_local_sub">Agent działa tutaj, z plikami i aplikacjami tego telefonu.</string>
+    <string name="nm_run_on_server">Serwer</string>
+    <string name="nm_run_on_auto">Dowolny komputer, który jest online</string>
+    <string name="nm_run_on_none">Żadne inne urządzenie tego konta nie może przejąć tury</string>
+    <string name="nm_run_on_hint">Dotyczy głównego czatu. Wiadomość zaczynająca się od @ nadal trafia do wskazanego urządzenia. Serwer musi być online; jeśli nie jest, tura zostaje odrzucona, a nie uruchomiona tutaj.</string>
 
     <!-- 0.1.21: hub and coding errors in words; the devices row when the relay refuses -->
     <string name="nm_hub_err_disconnected">Brak połączenia z hubem.</string>

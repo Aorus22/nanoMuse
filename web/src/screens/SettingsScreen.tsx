@@ -311,7 +311,7 @@ export function SettingsScreen() {
             onChange={setIdentity}
             suggestions={false}
             inputCls={settingsInput}
-            onStudio={() => setTab("avatar")}
+            onStudio={state.features?.avatar_studio === false ? undefined : () => setTab("avatar")}
           />
           <button
             type="button"

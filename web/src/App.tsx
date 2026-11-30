@@ -102,7 +102,7 @@ export default function App() {
   // The account comes first when nothing else could answer: this runtime asks for one
   // (cloud.required), none is signed in, no model of one's own is ready, and the person has not
   // stepped past the door for a key of their own. The sign-in stays an invitation under Connections.
-  if (signInDoorNeeded(state.hub, state.settings, state.signInSkipped)) {
+  if (state.features?.cloud !== false && signInDoorNeeded(state.hub, state.settings, state.signInSkipped)) {
     return <SignInGate />;
   }
   // First run: the server has not seen setup finish and nothing has been said yet.
@@ -173,7 +173,7 @@ export default function App() {
             sidebar instead. The nav itself lets taps through to the screen; only the pill takes them. */}
         <nav className={cx("tabbar-float pointer-events-none absolute inset-x-0 z-20 flex justify-center px-3", !state.lite && "wide:hidden")}>
           <ul className="pointer-events-auto flex w-full max-w-[420px] items-center gap-0.5 rounded-full bg-surface-2/55 px-3.5 py-1.5 ring-1 ring-border/50 backdrop-blur-2xl">
-            {TABS.map((tab) => {
+            {TABS.filter((tab) => !(tab.id === "ideas" && state.features?.ideas === false)).map((tab) => {
               const active = state.tab === tab.id;
               const badge = tab.id === "chat" ? pendingApprovals : tab.id === "feed" ? feedUnseen : tab.id === "goals" ? proposals : 0;
               return (

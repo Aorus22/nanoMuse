@@ -6274,8 +6274,17 @@ class ChatViewModel(
     fun sendMessage(text: String) {
         if (!sessionLoaded.value) return // nanoMuse: keep drafts/history intact until initial restore completes.
         // nanoMuse: explicit device work is routed before any local model or avatar action.
-        if (nmRemoteBridge.send(text, io.github.nanomuse.hub.Hub.others(context),
-                _attachments.value.isNotEmpty() || _pastedTexts.value.isNotEmpty(), _isCompacting.value)) return
+        val others = io.github.nanomuse.hub.Hub.others(context)
+        val carrying = _attachments.value.isNotEmpty() || _pastedTexts.value.isNotEmpty()
+        if (nmRemoteBridge.send(text, others, carrying, _isCompacting.value)) return
+        // nanoMuse: *Run the chat on* a server keeps the turn off this phone entirely — and
+        // refuses rather than answering here when that server is gone or offline.
+        if (io.github.nanomuse.hub.ServerMode.mode(context) == io.github.nanomuse.hub.ServerMode.Mode.SERVER) {
+            val server = io.github.nanomuse.hub.ServerMode.preferred(context, others)
+            if (server != null) {
+                if (nmRemoteBridge.sendTo(server, text, carrying, _isCompacting.value)) return
+            } else if (nmRemoteBridge.refuseNoServer(text)) return
+        }
         if (_isStreaming.value) { enqueuePrompt(text); return }
         if (nmInterceptAvatar(text)) { nmCountableTurn = false; return }
         sendMessage(text, skipContextCheck = false)
@@ -6295,6 +6304,7 @@ class ChatViewModel(
                     io.github.nanomuse.sync.RemoteChatBridge.Issue.ATTACHMENTS -> R.string.nm_remote_attachments
                     io.github.nanomuse.sync.RemoteChatBridge.Issue.BUSY -> R.string.nm_remote_chat_busy
                     io.github.nanomuse.sync.RemoteChatBridge.Issue.FAILED -> R.string.nm_hub_err_generic
+                    io.github.nanomuse.sync.RemoteChatBridge.Issue.NO_SERVER -> R.string.nm_run_on_none
                 }
                 _error.value = context.getString(resource, device)
             }

@@ -1,0 +1,220 @@
+"""Read-only bridge to Hermes Agent's ``~/.hermes/state.db`` (sessions & messages)."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from nanomuse.logger import logger
+from nanomuse.server.events import now_iso
+
+_EXCLUDED_SOURCES = ("tool", "kanban")
+
+
+def _ts_iso(val: Any) -> str:
+    if isinstance(val, (int, float)) and val > 0:
+        return datetime.fromtimestamp(val, tz=UTC).isoformat(timespec="milliseconds")
+    if isinstance(val, str) and val.strip():
+        return val.strip()
+    return now_iso()
+
+
+def _parse_content(raw: Any) -> str:
+    if raw is None:
+        return ""
+    if isinstance(raw, str):
+        s = raw.strip()
+        if s.startswith("[") and s.endswith("]"):
+            try:
+                parts = json.loads(s)
+                if isinstance(parts, list):
+                    texts = [
+                        str(p.get("text") or "")
+                        for p in parts
+                        if isinstance(p, dict) and p.get("type") == "text"
+                    ]
+                    joined = "\n".join(t for t in texts if t)
+                    if joined:
+                        return joined
+            except json.JSONDecodeError:
+                pass
+        return raw
+    return str(raw)
+
+
+class HermesStateStore:
+    """Reads real Hermes conversations and messages from ``~/.hermes/state.db``."""
+
+    def __init__(self, hermes_home: Path):
+        self.db_path = hermes_home / "state.db"
+
+    def _connect(self) -> sqlite3.Connection | None:
+        try:
+            if not self.db_path.is_file():
+                return None
+        except OSError:
+            return None
+        con = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True, timeout=5.0)
+        con.row_factory = sqlite3.Row
+        return con
+
+    def list_sessions(self, limit: int = 50) -> list[dict[str, Any]]:
+        con = self._connect()
+        if con is None:
+            return []
+        try:
+            rows = con.execute(
+                """
+                SELECT id, source, title, display_name, started_at, ended_at,
+                       last_activity_at, message_count, model, archived
+                FROM sessions
+                WHERE COALESCE(archived, 0) = 0
+                  AND COALESCE(source, '') NOT IN ('tool', 'kanban')
+                  AND COALESCE(message_count, 0) > 0
+                ORDER BY COALESCE(last_activity_at, ended_at, started_at, 0) DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            out: list[dict[str, Any]] = []
+            for r in rows:
+                sid = str(r["id"])
+                source = str(r["source"] or "hermes")
+                title = str(r["title"] or r["display_name"] or "").strip()
+                if not title:
+                    title = f"{source} · {sid[:12]}"
+                created = _ts_iso(r["started_at"])
+                updated = _ts_iso(r["last_activity_at"] or r["ended_at"] or r["started_at"])
+                out.append({
+                    "id": sid,
+                    "source": source,
+                    "title": title,
+                    "created_at": created,
+                    "updated_at": updated,
+                    "message_count": int(r["message_count"] or 0),
+                    "model": str(r["model"] or ""),
+                })
+            return out
+        except Exception as exc:
+            logger.debug("Reading Hermes state.db sessions failed: {}", exc)
+            return []
+        finally:
+            con.close()
+
+    def load_events(self, session_id: str, thread_id: str, limit: int = 300) -> list[dict[str, Any]]:
+        con = self._connect()
+        if con is None:
+            return []
+        try:
+            rows = con.execute(
+                """
+                SELECT id, role, content, tool_call_id, tool_calls, tool_name,
+                       timestamp, reasoning, reasoning_content
+                FROM messages
+                WHERE session_id = ?
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (session_id, limit),
+            ).fetchall()
+            rows.reverse()
+            events: list[dict[str, Any]] = []
+            tool_by_call_id: dict[str, dict[str, Any]] = {}
+            for r in rows:
+                role = str(r["role"] or "").lower()
+                ts = _ts_iso(r["timestamp"])
+                mid = f"hm_{r['id']}"
+                text = _parse_content(r["content"])
+                if role == "user":
+                    if not text.strip():
+                        continue
+                    events.append({
+                        "id": mid,
+                        "type": "user",
+                        "thread": thread_id,
+                        "text": text,
+                        "ts": ts,
+                    })
+                elif role == "assistant":
+                    thinking = str(r["reasoning_content"] or r["reasoning"] or "").strip()
+                    if text.strip() or thinking:
+                        ev: dict[str, Any] = {
+                            "id": mid,
+                            "type": "assistant",
+                            "thread": thread_id,
+                            "text": text,
+                            "streaming": False,
+                            "ts": ts,
+                        }
+                        if thinking:
+                            ev["reasoning"] = thinking
+                        events.append(ev)
+                    raw_tc = r["tool_calls"]
+                    if raw_tc:
+                        try:
+                            calls = json.loads(raw_tc) if isinstance(raw_tc, str) else raw_tc
+                            if isinstance(calls, list):
+                                for idx, tc in enumerate(calls):
+                                    if not isinstance(tc, dict):
+                                        continue
+                                    fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+                                    tname = str(fn.get("name") or tc.get("name") or "tool")
+                                    cid = str(tc.get("id") or f"{mid}_{idx}")
+                                    raw_args = fn.get("arguments") if "arguments" in fn else tc.get("arguments")
+                                    parsed_args: dict[str, Any] = {}
+                                    if isinstance(raw_args, dict):
+                                        parsed_args = raw_args
+                                    elif isinstance(raw_args, str) and raw_args.strip():
+                                        try:
+                                            obj = json.loads(raw_args)
+                                            parsed_args = obj if isinstance(obj, dict) else {"raw": raw_args}
+                                        except json.JSONDecodeError:
+                                            parsed_args = {"raw": raw_args}
+                                    summary = str(
+                                        parsed_args.get("command")
+                                        or parsed_args.get("path")
+                                        or parsed_args.get("url")
+                                        or parsed_args.get("query")
+                                        or ""
+                                    ).strip()[:80]
+                                    tev: dict[str, Any] = {
+                                        "id": f"{mid}_tc_{idx}",
+                                        "type": "tool",
+                                        "thread": thread_id,
+                                        "tool": tname,
+                                        "call_id": cid,
+                                        "args": parsed_args,
+                                        "summary": summary,
+                                        "status": "ok",
+                                        "ts": ts,
+                                    }
+                                    events.append(tev)
+                                    tool_by_call_id[cid] = tev
+                        except Exception:
+                            pass
+                elif role == "tool":
+                    tname = str(r["tool_name"] or "tool")
+                    cid = str(r["tool_call_id"] or mid)
+                    existing_tev = tool_by_call_id.get(cid)
+                    if existing_tev is not None:
+                        existing_tev["output"] = text[:2000]
+                    else:
+                        events.append({
+                            "id": mid,
+                            "type": "tool",
+                            "thread": thread_id,
+                            "tool": tname,
+                            "call_id": cid,
+                            "status": "ok",
+                            "output": text[:2000],
+                            "ts": ts,
+                        })
+            return events
+        except Exception as exc:
+            logger.debug("Reading Hermes state.db messages for {} failed: {}", session_id, exc)
+            return []
+        finally:
+            con.close()

@@ -962,6 +962,14 @@
     <string name="nm_devices_forget">Forget</string>
     <string name="nm_devices_forget_sub">Take this device off the list. It comes back the next time it signs in with this account.</string>
     <string name="nm_devices_how">In a chat, just ask: “on my Mac, list the downloads folder”, “tell my PC to build the project and send me the log”. Approvals show on this phone.</string>
+    <string name="nm_run_on_title">Run the chat on</string>
+    <string name="nm_run_on_intro">Where the agent does the work. On a server, this phone only shows the conversation: the turn runs on that device, the same runtime the web console drives, and its files, shell and tools stay there.</string>
+    <string name="nm_run_on_local">This phone</string>
+    <string name="nm_run_on_local_sub">The agent runs here, with this phone’s files and apps.</string>
+    <string name="nm_run_on_server">A server</string>
+    <string name="nm_run_on_auto">Any computer that is online</string>
+    <string name="nm_run_on_none">No other device of this account can take a turn</string>
+    <string name="nm_run_on_hint">Applies to the main chat. A message that starts with @ still goes to the device it names. The server must be online; if it is not, the turn is refused instead of running here.</string>
     <!-- 0.1.21: hub and coding errors in words; the devices row when the relay refuses -->
     <string name="nm_hub_err_disconnected">Not connected to the hub right now.</string>
     <string name="nm_hub_err_timeout">The computer did not answer in time.</string>

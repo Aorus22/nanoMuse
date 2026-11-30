@@ -936,6 +936,14 @@
     <string name="nm_devices_forget">移除</string>
     <string name="nm_devices_forget_sub">把这台设备从列表里去掉。它下次用这个账号登录时会重新出现。</string>
     <string name="nm_devices_how">在聊天里直接说就行：「在我 Mac 上列一下下载文件夹」「让电脑把项目编译一遍，把日志发给我」。需要确认的事会在这台手机上弹卡片。</string>
+    <string name="nm_run_on_title">聊天运行在</string>
+    <string name="nm_run_on_intro">智能体在哪里工作。选择服务器时，这台手机只显示对话：回合在那台设备上运行，也就是网页控制台驱动的同一运行时，它的文件、shell 和工具都留在那里。</string>
+    <string name="nm_run_on_local">这台手机</string>
+    <string name="nm_run_on_local_sub">智能体在这里运行，使用这台手机的文件和应用。</string>
+    <string name="nm_run_on_server">服务器</string>
+    <string name="nm_run_on_auto">任意在线电脑</string>
+    <string name="nm_run_on_none">此账号没有其他设备可以接手回合</string>
+    <string name="nm_run_on_hint">适用于主聊天。以 @ 开头的消息仍会发往所指定的设备。服务器必须在线；不在线时回合会被拒绝，而不是在这里运行。</string>
     <!-- 0.1.21: hub and coding errors in words; the devices row when the relay refuses -->
     <string name="nm_hub_err_disconnected">现在没有连上中继。</string>
     <string name="nm_hub_err_timeout">电脑没有及时回应。</string>

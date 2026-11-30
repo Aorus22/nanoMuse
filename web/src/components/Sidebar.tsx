@@ -54,13 +54,16 @@ export function Sidebar() {
   // the menu closes on a click elsewhere or Escape; arrow keys walk its entries
   useMenuKeys(menuRef, menuOpen, () => setMenuOpen(false));
 
+  const showIdeas = state.features?.ideas !== false;
+  const showDevices = state.features?.devices !== false;
+  const showAccount = state.features?.cloud !== false;
   const rail: Array<{ id: Tab; label: string; icon: ReactNode; badge?: number; dot?: boolean }> = [
     { id: "chat", label: "Chat", icon: <MessageCircle size={21} />, badge: pendingApprovals },
     { id: "feed", label: "Feed", icon: <Newspaper size={21} />, badge: feedUnseen },
-    { id: "ideas", label: "Ideas", icon: <Lightbulb size={21} /> },
+    ...(showIdeas ? [{ id: "ideas" as Tab, label: "Ideas", icon: <Lightbulb size={21} /> }] : []),
     { id: "goals", label: "Goals", icon: <SquareCheckBig size={21} />, badge: proposals },
     { id: "library", label: "Library", icon: <LayoutGrid size={21} /> },
-    { id: "devices", label: "Devices", icon: <MonitorSmartphone size={21} />, dot: online > 0 },
+    ...(showDevices ? [{ id: "devices" as Tab, label: "Devices", icon: <MonitorSmartphone size={21} />, dot: online > 0 }] : []),
     ...(developer ? [{ id: "coding" as Tab, label: "Coding", icon: <TerminalSquare size={21} /> }] : []),
   ];
 
@@ -119,6 +122,7 @@ export function Sidebar() {
         </nav>
 
         <div className="flex w-full flex-col items-center gap-0.5 px-2 pb-3 pt-2">
+          {showAccount && (
           <button
             type="button"
             onClick={() => setTab("account")}
@@ -129,6 +133,7 @@ export function Sidebar() {
             <UserRound size={21} className={state.tab === "account" ? "text-accent" : "text-fg/60"} />
             <span className="max-w-full truncate">{t("Account")}</span>
           </button>
+          )}
           <button type="button" onClick={() => setTab("you")} aria-current={state.tab === "you" ? "page" : undefined} className={railButton(state.tab === "you")}>
             <SlidersHorizontal size={21} className={state.tab === "you" ? "text-accent" : "text-fg/60"} />
             <span className="max-w-full truncate">{t("Settings")}</span>

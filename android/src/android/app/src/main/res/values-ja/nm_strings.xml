@@ -975,6 +975,14 @@
     <string name="nm_devices_forget">一覧から外す</string>
     <string name="nm_devices_forget_sub">このデバイスを一覧から外します。次にこのアカウントでサインインすると戻ってきます。</string>
     <string name="nm_devices_how">チャットでこう頼むだけです: 「Mac でダウンロードフォルダの一覧を出して」「PC にプロジェクトをビルドさせてログを送って」。承認はこの端末に表示されます。</string>
+    <string name="nm_run_on_title">チャットの実行先</string>
+    <string name="nm_run_on_intro">エージェントが作業する場所です。サーバーを選ぶと、この端末は会話を表示するだけで、ターンはその端末（Web コンソールと同じランタイム）で実行され、ファイル・シェル・ツールもそこに残ります。</string>
+    <string name="nm_run_on_local">この端末</string>
+    <string name="nm_run_on_local_sub">この端末のファイルとアプリで、エージェントがここで動きます。</string>
+    <string name="nm_run_on_server">サーバー</string>
+    <string name="nm_run_on_auto">オンラインのコンピューター</string>
+    <string name="nm_run_on_none">このアカウントの他の端末がターンを引き受けられません</string>
+    <string name="nm_run_on_hint">メインのチャットに適用されます。@ で始まるメッセージは、指定した端末に送られます。サーバーはオンラインである必要があり、オフラインの場合はここで実行せず拒否します。</string>
 
     <!-- 0.1.21: hub and coding errors in words; the devices row when the relay refuses -->
     <string name="nm_hub_err_disconnected">今はハブに接続していません。</string>

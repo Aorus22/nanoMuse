@@ -111,7 +111,11 @@ def serve(
             flush=True,
         )
         raise SystemExit(98)
-    service = MuseService(settings)
+    from nanomuse.hermes_adapter import HermesMuseService, hermes_engine_enabled
+
+    service: MuseService = (
+        HermesMuseService(settings) if hermes_engine_enabled(settings) else MuseService(settings)
+    )
     service.bridge.base_url = bridge_url(host, port)
     app = create_app(settings, service)
 

@@ -975,6 +975,14 @@
     <string name="nm_devices_forget">ลืมอุปกรณ์</string>
     <string name="nm_devices_forget_sub">เอาอุปกรณ์นี้ออกจากรายการ มันจะกลับมาเมื่อลงชื่อเข้าใช้ด้วยบัญชีนี้อีกครั้ง</string>
     <string name="nm_devices_how">ในแชท แค่สั่งว่า: “บน Mac ของฉัน แสดงรายการโฟลเดอร์ดาวน์โหลด”, “บอก PC ของฉันให้บิลด์โปรเจกต์แล้วส่งล็อกมาให้” การอนุมัติแสดงบนโทรศัพท์เครื่องนี้</string>
+    <string name="nm_run_on_title">เรียกใช้แชทบน</string>
+    <string name="nm_run_on_intro">ที่ที่เอเจนต์ทำงาน บนเซิร์ฟเวอร์ โทรศัพท์นี้แสดงเพียงบทสนทนา เทิร์นทำงานบนอุปกรณ์นั้น ซึ่งเป็นรันไทม์เดียวกับที่คอนโซลเว็บควบคุม และไฟล์ เชลล์ และเครื่องมือยังอยู่ที่นั่น</string>
+    <string name="nm_run_on_local">โทรศัพท์นี้</string>
+    <string name="nm_run_on_local_sub">เอเจนต์ทำงานที่นี่ ด้วยไฟล์และแอปของโทรศัพท์นี้</string>
+    <string name="nm_run_on_server">เซิร์ฟเวอร์</string>
+    <string name="nm_run_on_auto">คอมพิวเตอร์เครื่องใดก็ได้ที่ออนไลน์</string>
+    <string name="nm_run_on_none">ไม่มีอุปกรณ์อื่นในบัญชีนี้ที่รับเทิร์นได้</string>
+    <string name="nm_run_on_hint">ใช้กับแชทหลัก ข้อความที่ขึ้นต้นด้วย @ ยังคงไปยังอุปกรณ์ที่ระบุ เซิร์ฟเวอร์ต้องออนไลน์ หากไม่ออนไลน์ เทิร์นจะถูกปฏิเสธแทนที่จะทำงานที่นี่</string>
 
     <!-- 0.1.21: hub and coding errors in words; the devices row when the relay refuses -->
     <string name="nm_hub_err_disconnected">ตอนนี้ไม่ได้เชื่อมต่อกับฮับ</string>
