@@ -464,18 +464,62 @@ data class HermesActivityToolCall(
     }
 }
 
+data class HermesActivityTurn(
+    val id: String,
+    val ts: String = "",
+    val threadId: String = HermesStatus.MAIN_THREAD,
+    val sessionTitle: String = "",
+    val title: String = "",
+    val subtitle: String = "",
+    val reply: String = "",
+    val status: String = "completed",
+    val category: String = "general",
+    val steps: List<HermesActivityToolCall> = emptyList(),
+) {
+    companion object {
+        fun fromJson(obj: JSONObject): HermesActivityTurn? {
+            val id = obj.optString("id")
+            if (id.isBlank()) return null
+            return HermesActivityTurn(
+                id = id,
+                ts = obj.optString("ts", ""),
+                threadId = obj.optString("thread_id", HermesStatus.MAIN_THREAD).ifBlank { HermesStatus.MAIN_THREAD },
+                sessionTitle = obj.optString("session_title", ""),
+                title = obj.optString("title", ""),
+                subtitle = obj.optString("subtitle", ""),
+                reply = obj.optString("reply", ""),
+                status = obj.optString("status", "completed"),
+                category = obj.optString("category", "general"),
+                steps = HermesActivityToolCall.listFromJson(obj.optJSONArray("steps")),
+            )
+        }
+
+        fun listFromJson(arr: JSONArray?): List<HermesActivityTurn> {
+            if (arr == null) return emptyList()
+            return buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { fromJson(it)?.let(::add) }
+                }
+            }
+        }
+    }
+}
+
 data class HermesActivitySnapshot(
     val toolCalls: List<HermesActivityToolCall> = emptyList(),
+    val turns: List<HermesActivityTurn> = emptyList(),
     val pending: List<HermesTimelineEvent.Approval> = emptyList(),
     val ts: String = "",
 ) {
     companion object {
         fun fromJson(obj: JSONObject): HermesActivitySnapshot {
             val tools = HermesActivityToolCall.listFromJson(obj.optJSONArray("tool_calls"))
+            val turns = HermesActivityTurn.listFromJson(obj.optJSONArray("turns"))
             val pending = HermesTimelineEvent.listFromJson(obj.optJSONArray("pending"))
                 .filterIsInstance<HermesTimelineEvent.Approval>()
             return HermesActivitySnapshot(
                 toolCalls = tools,
+                turns = turns,
                 pending = pending,
                 ts = obj.optString("ts", ""),
             )

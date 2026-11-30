@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Edit
@@ -39,12 +40,16 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -256,7 +261,7 @@ fun AgentProfileScreen(
             if (directCfg.enabled) {
                 when (pane) {
                     0 -> HermesActivityPane(
-                        tools = hermesState.mergedActivityTools,
+                        turns = hermesState.mergedActivityTurns,
                         loading = hermesState.loadingProfileData,
                         onOpenThread = { tid ->
                             io.github.nanomuse.server.HermesServerStore.selectThread(tid)
@@ -661,32 +666,35 @@ private fun FileCard(title: String, date: String, colors: List<Color>, modifier:
 
 // ── Hermes Server mode panes (5 tabs) ───────────────────────────────────────
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HermesActivityPane(
-    tools: List<io.github.nanomuse.server.HermesActivityToolCall>,
+    turns: List<io.github.nanomuse.server.HermesActivityTurn>,
     loading: Boolean,
     onOpenThread: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    var selectedTurn by remember { mutableStateOf<io.github.nanomuse.server.HermesActivityTurn?>(null) }
+
     when {
-        loading && tools.isEmpty() -> {
+        loading && turns.isEmpty() -> {
             Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
             }
         }
-        tools.isEmpty() -> EmptyNote(stringResource(R.string.nm_profile_activity_empty))
+        turns.isEmpty() -> EmptyNote(stringResource(R.string.nm_profile_activity_empty))
         else -> {
-            val grouped = remember(tools) {
-                tools.groupBy { item ->
+            val grouped = remember(turns) {
+                turns.groupBy { item ->
                     val millis = parseHermesMillis(item.ts)
                     if (millis != null) dayLabel(context, millis) else "Recent"
                 }
             }
             grouped.forEach { (label, items) ->
                 SectionLabel(label)
-                items.forEach { item ->
-                    val isBrowser = item.tool.contains("browser", ignoreCase = true) || item.tool.contains("web", ignoreCase = true)
-                    val isTerminal = item.tool.contains("terminal", ignoreCase = true) || item.tool.contains("shell", ignoreCase = true)
+                items.forEach { turn ->
+                    val isBrowser = turn.category == "browser"
+                    val isTerminal = turn.category == "terminal"
                     val badgeBg = if (isBrowser) Color(0xFF1A3A6E) else Color(0xFF7B7F94)
                     val badgeTint = if (isBrowser) Color(0xFF72B4FF) else Color.White
                     val icon = when {
@@ -697,7 +705,7 @@ private fun HermesActivityPane(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onOpenThread(item.threadId) }
+                            .clickable { selectedTurn = turn }
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.Top,
                     ) {
@@ -713,7 +721,7 @@ private fun HermesActivityPane(
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
-                                text = item.title.ifBlank { item.tool },
+                                text = turn.title.ifBlank { turn.sessionTitle.ifBlank { "Task" } },
                                 fontSize = 16.sp,
                                 lineHeight = 21.sp,
                                 fontWeight = FontWeight.Medium,
@@ -721,11 +729,13 @@ private fun HermesActivityPane(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            val subtitle = item.summary.ifBlank { item.tool }
-                            if (subtitle.isNotBlank() && subtitle != item.title) {
+                            val sub = turn.subtitle.ifBlank {
+                                if (turn.steps.isNotEmpty()) "${turn.steps.size} steps" else ""
+                            }
+                            if (sub.isNotBlank()) {
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = subtitle,
+                                    text = sub,
                                     fontSize = 14.sp,
                                     lineHeight = 19.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -733,11 +743,15 @@ private fun HermesActivityPane(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            val millis = parseHermesMillis(item.ts)
-                            if (millis != null) {
+                            val millis = parseHermesMillis(turn.ts)
+                            val meta = listOfNotNull(
+                                millis?.let { timeLabel(it) },
+                                if (turn.steps.isNotEmpty()) "${turn.steps.size} tools" else null,
+                            ).joinToString(" · ")
+                            if (meta.isNotBlank()) {
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = timeLabel(millis),
+                                    text = meta,
                                     fontSize = 13.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -747,6 +761,150 @@ private fun HermesActivityPane(
                 }
                 Spacer(Modifier.height(8.dp))
             }
+        }
+    }
+
+    selectedTurn?.let { turn ->
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { selectedTurn = null },
+            sheetState = sheetState,
+            containerColor = MuseTones.surface,
+        ) {
+            HermesTurnDetailContent(
+                turn = turn,
+                onOpenChat = {
+                    selectedTurn = null
+                    onOpenThread(turn.threadId)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun HermesTurnDetailContent(
+    turn: io.github.nanomuse.server.HermesActivityTurn,
+    onOpenChat: () -> Unit,
+) {
+    val isCompleted = !turn.status.equals("running", ignoreCase = true)
+    val millis = parseHermesMillis(turn.ts)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 28.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                color = if (isCompleted) Color(0xFF173A26) else Color(0xFF1A3A6E),
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Text(
+                    text = if (isCompleted) "Completed" else "Running",
+                    color = if (isCompleted) Color(0xFF34D399) else Color(0xFF72B4FF),
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            if (millis != null) {
+                Text(
+                    text = timeLabel(millis),
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = turn.title.ifBlank { turn.sessionTitle.ifBlank { "Task" } },
+            fontSize = 22.sp,
+            lineHeight = 28.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        if (turn.subtitle.isNotBlank()) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = turn.subtitle,
+                fontSize = 14.5.sp,
+                lineHeight = 20.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
+            )
+        }
+        if (turn.reply.isNotBlank() && turn.reply != turn.subtitle) {
+            Spacer(Modifier.height(14.dp))
+            HorizontalDivider(color = MuseTones.hairline)
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = turn.reply,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (turn.steps.isNotEmpty()) {
+            Spacer(Modifier.height(20.dp))
+            Text(
+                text = (turn.sessionTitle.ifBlank { "MAIN" }).uppercase(),
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.6.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.height(12.dp))
+            turn.steps.forEach { step ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 7.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = null,
+                        tint = Color(0xFF22C55E),
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .size(16.dp),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = step.title.ifBlank { step.tool },
+                            fontSize = 14.5.sp,
+                            lineHeight = 20.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        val detail = step.summary.ifBlank { step.tool }
+                        if (detail.isNotBlank() && detail != step.title) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = detail,
+                                fontSize = 13.5.sp,
+                                lineHeight = 18.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(18.dp))
+        OutlinedButton(
+            onClick = onOpenChat,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("Buka percakapan")
         }
     }
 }

@@ -29,6 +29,7 @@ data class HermesServerState(
     val streams: Map<String, HermesStream> = emptyMap(),
     val pendingApprovals: List<HermesTimelineEvent.Approval> = emptyList(),
     val activityTools: List<HermesActivityToolCall> = emptyList(),
+    val activityTurns: List<HermesActivityTurn> = emptyList(),
     val reminders: List<HermesReminderItem> = emptyList(),
     val memories: List<HermesMemoryItem> = emptyList(),
     val loadingProfileData: Boolean = false,
@@ -42,6 +43,8 @@ data class HermesServerState(
         get() = (status.isWorking && status.thread == activeThread) || activeStream != null
     val mergedActivityTools: List<HermesActivityToolCall>
         get() = HermesServerReducer.mergeActivityTools(activityTools, events, threads)
+    val mergedActivityTurns: List<HermesActivityTurn>
+        get() = HermesServerReducer.mergeActivityTurns(activityTurns, events, threads)
 }
 
 /**
@@ -275,6 +278,91 @@ object HermesServerReducer {
             }
         }
         return byKey.values.sortedByDescending { it.ts }
+    }
+
+    fun mergeActivityTurns(
+        remote: List<HermesActivityTurn>,
+        events: Map<String, List<HermesTimelineEvent>>,
+        threads: List<HermesThreadMeta>,
+    ): List<HermesActivityTurn> {
+        val threadTitles = threads.associate { it.id to it.title }
+        val byId = LinkedHashMap<String, HermesActivityTurn>()
+
+        // Group each loaded thread's timeline by User turn -> its tool calls + assistant replies
+        for ((threadId, list) in events) {
+            val sTitle = threadTitles[threadId].orEmpty().ifBlank { if (threadId == HermesStatus.MAIN_THREAD) "Main" else threadId }
+            var curUser: HermesTimelineEvent.User? = null
+            val curTools = ArrayList<HermesActivityToolCall>()
+            val curReplies = ArrayList<String>()
+            var curTs = ""
+
+            fun flush() {
+                val u = curUser ?: return
+                if (curTools.isEmpty() && curReplies.isEmpty()) return
+                val promptTitle = u.text.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty().ifBlank { sTitle }
+                val replyFull = curReplies.joinToString("\n\n").trim()
+                val subtitle = replyFull.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+                    .ifBlank { if (curTools.isNotEmpty()) "${curTools.size} steps" else "" }
+                val hasBrowser = curTools.any {
+                    it.tool.contains("browser", ignoreCase = true) || it.tool.contains("web", ignoreCase = true)
+                }
+                val hasTerminal = curTools.any {
+                    it.tool.contains("terminal", ignoreCase = true) || it.tool.contains("shell", ignoreCase = true)
+                }
+                val category = when {
+                    hasBrowser -> "browser"
+                    hasTerminal -> "terminal"
+                    else -> "general"
+                }
+                val status = if (curTools.any { it.status == HermesToolStatus.RUNNING }) "running" else "completed"
+                val turnId = "turn_${u.id}"
+                byId[turnId] = HermesActivityTurn(
+                    id = turnId,
+                    ts = curTs.ifBlank { u.ts },
+                    threadId = threadId,
+                    sessionTitle = sTitle,
+                    title = promptTitle.take(120),
+                    subtitle = subtitle.take(160),
+                    reply = replyFull.take(800),
+                    status = status,
+                    category = category,
+                    steps = curTools.toList(),
+                )
+            }
+
+            for (ev in list) {
+                when (ev) {
+                    is HermesTimelineEvent.User -> {
+                        flush()
+                        curUser = ev
+                        curTools.clear()
+                        curReplies.clear()
+                        curTs = ev.ts
+                    }
+                    is HermesTimelineEvent.Tool -> {
+                        if (curUser != null) {
+                            if (ev.ts.isNotBlank()) curTs = ev.ts
+                            curTools += HermesActivityToolCall.fromToolEvent(ev, sessionTitle = sTitle)
+                        }
+                    }
+                    is HermesTimelineEvent.Assistant -> {
+                        if (curUser != null) {
+                            if (ev.ts.isNotBlank()) curTs = ev.ts
+                            if (ev.text.isNotBlank()) curReplies += ev.text.trim()
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+            flush()
+        }
+
+        for (r in remote) {
+            if (r.id !in byId) {
+                byId[r.id] = r
+            }
+        }
+        return byId.values.sortedByDescending { it.ts }
     }
 }
 
@@ -541,6 +629,7 @@ object HermesServerStore {
                     _state.update { st ->
                         st.copy(
                             activityTools = snap.toolCalls,
+                            activityTurns = snap.turns,
                             pendingApprovals = if (snap.pending.isNotEmpty()) snap.pending else st.pendingApprovals,
                         )
                     }
@@ -559,6 +648,7 @@ object HermesServerStore {
             _state.update { st ->
                 st.copy(
                     activityTools = activityResult?.toolCalls ?: st.activityTools,
+                    activityTurns = activityResult?.turns ?: st.activityTurns,
                     pendingApprovals = if (!activityResult?.pending.isNullOrEmpty()) activityResult!!.pending else st.pendingApprovals,
                     reminders = remindersResult ?: st.reminders,
                     memories = memoriesResult ?: st.memories,

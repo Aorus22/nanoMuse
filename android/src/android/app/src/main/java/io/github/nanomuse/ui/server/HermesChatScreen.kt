@@ -51,8 +51,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -135,6 +139,10 @@ fun HermesChatScreen(
         null
     }
 
+    val density = LocalDensity.current
+    var headerHeightPx by remember { mutableStateOf(0) }
+    val headerHeightDp = with(density) { headerHeightPx.toDp() }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -142,119 +150,15 @@ fun HermesChatScreen(
             .imePadding()
             .padding(bottom = bottomBarHeight),
     ) {
-        // Muse character avatar header — tapping avatar or name pill opens the 5-tab profile sheet
-        MuseHeader(
-            mood = mood,
-            name = agentName,
-            statusLine = statusLine,
-            statusColor = statusColor,
-            onAvatarClick = onOpenAgentProfile,
-            onNameClick = onOpenAgentProfile,
-            leading = {
-                MuseRoundButton(
-                    icon = Icons.Filled.Menu,
-                    contentDescription = stringResource(R.string.nm_server_title),
-                    onClick = onOpenDrawer,
-                )
-            },
-            trailing = {
-                Box {
-                    MuseRoundButton(
-                        icon = Icons.Filled.MoreHoriz,
-                        contentDescription = stringResource(R.string.nm_more),
-                        onClick = { menuOpen = true },
-                    )
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.nm_server_clear_chat)) },
-                            onClick = {
-                                menuOpen = false
-                                HermesServerStore.clearThread(state.activeThread)
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.nm_server_title)) },
-                            leadingIcon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
-                            onClick = {
-                                menuOpen = false
-                                onOpenServerSettings()
-                            },
-                        )
-                    }
-                }
-            },
-        )
-
-        if (!sideChatTitle.isNullOrBlank()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = MuseTones.fill,
-                ) {
-                    Text(
-                        text = sideChatTitle,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = ChatColors.secondaryText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-                    )
-                }
-            }
-        }
-
-        if (state.authError) {
-            Surface(
-                color = MaterialTheme.colorScheme.errorContainer,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.nm_server_auth_error),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = onOpenServerSettings) {
-                        Text(stringResource(R.string.nm_server_title))
-                    }
-                }
-            }
-        }
-
-        state.error?.takeIf { it.isNotBlank() }?.let { err ->
-            Surface(
-                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-            ) {
-                Text(
-                    text = err,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                )
-            }
-        }
-
-        // Timeline
+        // Timeline fills up to the top edge; MuseHeader floats over it with a soft top scrim
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (visibleEvents.isEmpty() && stream == null) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = headerHeightDp),
+                    contentAlignment = Alignment.Center,
+                ) {
                     if (state.loadingThread == state.activeThread) {
                         CircularProgressIndicator(modifier = Modifier.size(28.dp))
                     } else {
@@ -268,7 +172,12 @@ fun HermesChatScreen(
             } else {
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = if (headerHeightDp > 0.dp) headerHeightDp + 4.dp else 132.dp,
+                        bottom = 10.dp,
+                    ),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
@@ -316,6 +225,137 @@ fun HermesChatScreen(
                         item(key = "stream:${stream.id}") {
                             HermesStreamingBubble(stream = stream)
                         }
+                    }
+                }
+            }
+
+            // Soft top scrim so messages dissolve smoothly behind the floating avatar
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(if (headerHeightDp > 0.dp) headerHeightDp + 18.dp else 148.dp)
+                    .align(Alignment.TopCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            0f to ChatColors.background,
+                            0.55f to ChatColors.background.copy(alpha = 0.72f),
+                            1f to Color.Transparent,
+                        ),
+                    ),
+            )
+
+            // Floating Muse character avatar header — tapping avatar or name pill opens the 5-tab profile sheet
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .onSizeChanged { headerHeightPx = it.height },
+            ) {
+                MuseHeader(
+                    mood = mood,
+                    name = agentName,
+                    statusLine = statusLine,
+                    statusColor = statusColor,
+                    onAvatarClick = onOpenAgentProfile,
+                    onNameClick = onOpenAgentProfile,
+                    leading = {
+                        MuseRoundButton(
+                            icon = Icons.Filled.Menu,
+                            contentDescription = stringResource(R.string.nm_server_title),
+                            onClick = onOpenDrawer,
+                        )
+                    },
+                    trailing = {
+                        Box {
+                            MuseRoundButton(
+                                icon = Icons.Filled.MoreHoriz,
+                                contentDescription = stringResource(R.string.nm_more),
+                                onClick = { menuOpen = true },
+                            )
+                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.nm_server_clear_chat)) },
+                                    onClick = {
+                                        menuOpen = false
+                                        HermesServerStore.clearThread(state.activeThread)
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.nm_server_title)) },
+                                    leadingIcon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
+                                    onClick = {
+                                        menuOpen = false
+                                        onOpenServerSettings()
+                                    },
+                                )
+                            }
+                        }
+                    },
+                )
+
+                if (!sideChatTitle.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MuseTones.fill.copy(alpha = 0.92f),
+                        ) {
+                            Text(
+                                text = sideChatTitle,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = ChatColors.secondaryText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                }
+
+                if (state.authError) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.nm_server_auth_error),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = onOpenServerSettings) {
+                                Text(stringResource(R.string.nm_server_title))
+                            }
+                        }
+                    }
+                }
+
+                state.error?.takeIf { it.isNotBlank() }?.let { err ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
                     }
                 }
             }

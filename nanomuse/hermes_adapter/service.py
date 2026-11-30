@@ -420,10 +420,27 @@ class HermesMuseService(MuseService):
                 })
 
         merged.sort(key=lambda x: str(x.get("ts") or ""), reverse=True)
+
+        stored_turns = self.hermes_state.list_recent_activity_turns(limit=n)
+        merged_turns: list[dict[str, Any]] = []
+        seen_turns: set[str] = set()
+        for t in stored_turns:
+            tid_key = str(t.get("id") or "")
+            if tid_key in seen_turns:
+                continue
+            seen_turns.add(tid_key)
+            sid = str(t.get("session_id") or "")
+            mapped_tid = session_to_thread.get(sid, f"h_{sid}" if sid else MAIN_THREAD)
+            item = dict(t)
+            item["thread_id"] = mapped_tid
+            merged_turns.append(item)
+        merged_turns.sort(key=lambda x: str(x.get("ts") or ""), reverse=True)
+
         return self.hermes_feed.activity(
             self.hermes_approvals.pending_views(),
             limit=n,
             tool_calls=merged[:n],
+            turns=merged_turns[:n],
         )
 
     def upcoming(self) -> dict[str, Any]:

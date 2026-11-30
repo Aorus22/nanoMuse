@@ -109,6 +109,7 @@ class HermesFeedBridge:
         pending_approvals: list[dict[str, Any]],
         limit: int = 100,
         tool_calls: list[dict[str, Any]] | None = None,
+        turns: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         entries = [
             {
@@ -132,6 +133,7 @@ class HermesFeedBridge:
         return {
             "entries": entries[:limit],
             "tool_calls": (tool_calls or [])[:limit],
+            "turns": (turns or [])[:limit],
             "grants": [],
             "pending": pending_approvals,
             "ts": now_iso(),

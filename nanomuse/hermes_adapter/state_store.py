@@ -351,3 +351,92 @@ class HermesStateStore:
             return []
         finally:
             con.close()
+
+    def list_recent_activity_turns(self, limit: int = 60) -> list[dict[str, Any]]:
+        """Group tool calls per user-prompt / assistant-answer turn across recent sessions."""
+        sessions = self.list_sessions(limit=25)
+        if not sessions:
+            return []
+        turns: list[dict[str, Any]] = []
+        for sess in sessions:
+            sid = sess["id"]
+            stitle = sess["title"]
+            events = self.load_events(sid, sid, limit=200)
+            cur_user: dict[str, Any] | None = None
+            cur_tools: list[dict[str, Any]] = []
+            cur_replies: list[str] = []
+            cur_ts = ""
+
+            def flush_turn() -> None:
+                if cur_user is None:
+                    return
+                if not cur_tools and not cur_replies:
+                    return
+                raw_prompt = str(cur_user.get("text") or "").strip()
+                first_prompt_line = raw_prompt.splitlines()[0].strip() if raw_prompt else stitle
+                reply_text = "\n\n".join(r.strip() for r in cur_replies if r.strip())
+                first_reply_line = reply_text.splitlines()[0].strip() if reply_text else ""
+                has_browser = any(
+                    "browser" in str(t.get("tool") or "").lower() or "web" in str(t.get("tool") or "").lower()
+                    for t in cur_tools
+                )
+                has_terminal = any(
+                    "terminal" in str(t.get("tool") or "").lower() or "shell" in str(t.get("tool") or "").lower()
+                    for t in cur_tools
+                )
+                category = "browser" if has_browser else ("terminal" if has_terminal else "general")
+                steps = [
+                    {
+                        "id": str(t.get("id") or ""),
+                        "call_id": str(t.get("call_id") or ""),
+                        "ts": str(t.get("ts") or cur_ts),
+                        "thread_id": sid,
+                        "session_title": stitle,
+                        "tool": str(t.get("tool") or "tool"),
+                        "title": str(t.get("summary") or t.get("tool") or "tool")[:120],
+                        "summary": (
+                            str(t.get("output") or "").splitlines()[0].strip()
+                            if str(t.get("output") or "").strip()
+                            else str(t.get("summary") or "")
+                        )[:240],
+                        "output": str(t.get("output") or "")[:500],
+                        "status": str(t.get("status") or "ok"),
+                    }
+                    for t in cur_tools
+                ]
+                subtitle = first_reply_line[:160] if first_reply_line else (
+                    f"{len(steps)} tool calls" if steps else ""
+                )
+                turns.append({
+                    "id": f"turn_{cur_user.get('id', sid)}",
+                    "ts": cur_ts or str(cur_user.get("ts") or ""),
+                    "session_id": sid,
+                    "session_title": stitle,
+                    "title": first_prompt_line[:120],
+                    "subtitle": subtitle,
+                    "reply": reply_text[:800],
+                    "status": "completed",
+                    "category": category,
+                    "steps": steps,
+                })
+
+            for ev in events:
+                etype = ev.get("type")
+                if etype == "user":
+                    flush_turn()
+                    cur_user = ev
+                    cur_tools = []
+                    cur_replies = []
+                    cur_ts = str(ev.get("ts") or "")
+                elif cur_user is not None:
+                    cur_ts = str(ev.get("ts") or cur_ts)
+                    if etype == "tool":
+                        cur_tools.append(ev)
+                    elif etype == "assistant":
+                        txt = str(ev.get("text") or "").strip()
+                        if txt:
+                            cur_replies.append(txt)
+            flush_turn()
+
+        turns.sort(key=lambda x: str(x.get("ts") or ""), reverse=True)
+        return turns[:limit]
