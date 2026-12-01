@@ -69,7 +69,14 @@ export function Sidebar() {
 
   const q = query.trim().toLowerCase();
   const threads = q
-    ? state.threads.filter((th) => th.id === "main" || (th.id === "main" ? t(th.title) : th.title).toLowerCase().includes(q) || (th.device_name ?? "").toLowerCase().includes(q))
+    ? state.threads.filter(
+        (th) =>
+          th.id === "main" ||
+          (th.id === "main" ? t(th.title) : th.title).toLowerCase().includes(q) ||
+          (th.device_name ?? "").toLowerCase().includes(q) ||
+          (th.channel ?? "").toLowerCase().includes(q) ||
+          (th.source ?? "").toLowerCase().includes(q),
+      )
     : state.threads;
 
   const railButton = (active: boolean) =>

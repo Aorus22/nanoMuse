@@ -346,6 +346,9 @@ class Thread:
     # the main chat of another account of this device (contract C10): kept while someone
     # else is signed in, hidden from them, back as `main` when that account returns
     main_of: str = ""
+    # optional channel/source metadata (populated by external adapters such as Hermes)
+    source: str = ""
+    channel: str = ""
 
     def meta(self) -> dict[str, Any]:
         meta: dict[str, Any] = {
@@ -367,6 +370,10 @@ class Thread:
             meta["origin_device_name"] = self.origin_device_name
         if self.main_of:
             meta["main_of"] = self.main_of
+        if self.source:
+            meta["source"] = self.source
+        if self.channel:
+            meta["channel"] = self.channel
         return meta
 
 

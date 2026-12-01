@@ -287,6 +287,10 @@ export interface ThreadMeta {
   busy: boolean;
   queued: number;
   events: number;
+  /** normalized channel key (e.g. "side_chats", "telegram", "cron", "discord") */
+  channel?: string;
+  /** raw session source from Hermes metadata (e.g. "web", "telegram", "cron") */
+  source?: string;
   /** a chat addressed to another device of the account: what is typed here runs there */
   device?: string;
   device_name?: string;

@@ -1,4 +1,4 @@
-import { ArrowUp, ChevronDown, FileText, Loader2, Menu, MessageSquarePlus, Monitor, MonitorSmartphone, Moon, Phone, Plus, Smartphone, Square, Table2, Trash2, Wand2, X } from "lucide-react";
+import { ArrowUp, ChevronDown, Clock, Cpu, FileText, Hash, Loader2, Mail, Menu, MessageSquare, MessageSquarePlus, Monitor, MonitorSmartphone, Moon, Phone, Plus, Radio, Send, Smartphone, Square, Table2, Terminal, Trash2, Wand2, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { api, fileUrl } from "../api";
 import { AllowanceHeadsUp } from "../components/AllowanceWays";
@@ -22,6 +22,7 @@ import { MuseSheet } from "./MuseSheet";
 import { countDay, countTask, StarNudgeOnce } from "../components/StarNudge";
 import { noteStopped, StopAskCard, Thumbs, useStopAsk } from "../components/Feedback";
 import { useShowSteps } from "../steps";
+import { DEFAULT_VISIBLE_PER_GROUP, cleanThreadTitle, groupSideThreads } from "../components/sidebar-groups";
 
 export function ChatScreen() {
   const { state, send, sendViaCloud, decide, loadEvents, openFile, toast, setDrawer, setTab } = useStore();
@@ -1095,6 +1096,27 @@ export function Composer({
   );
 }
 
+function channelIcon(channel: string) {
+  switch (channel) {
+    case "side_chats":
+      return <MessageSquare size={13} className="shrink-0 text-fg/55" />;
+    case "telegram":
+      return <Send size={13} className="shrink-0 text-sky-400/80" />;
+    case "cron":
+      return <Clock size={13} className="shrink-0 text-amber-400/80" />;
+    case "discord":
+      return <Hash size={13} className="shrink-0 text-indigo-400/80" />;
+    case "whatsapp":
+      return <Phone size={13} className="shrink-0 text-emerald-400/80" />;
+    case "cli":
+      return <Terminal size={13} className="shrink-0 text-fg/55" />;
+    case "email":
+      return <Mail size={13} className="shrink-0 text-fg/55" />;
+    default:
+      return <Radio size={13} className="shrink-0 text-fg/55" />;
+  }
+}
+
 /** The list of chats with the devices a chat can be addressed to and the new-chat row; the sheet on the phone, the sidebar on a wide screen. */
 export function ThreadList({
   threads,
@@ -1116,10 +1138,22 @@ export function ThreadList({
   const t = useT();
   const [title, setTitle] = useState("");
   const [creating, setCreating] = useState(false);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const newInput = useRef<HTMLInputElement>(null);
   // devices of yours on the hub that a chat can be addressed to
   const devices: HubDevice[] = (state.hub?.devices ?? []).filter((d) => !d.this && d.kind !== "web" && d.online);
   const kindOf = (id: string) => state.hub?.devices.find((d) => d.id === id)?.kind ?? "phone";
+
+  const { pinnedSystem, groups } = useMemo(() => groupSideThreads(threads), [threads]);
+
+  const toggleCollapse = (key: string) => {
+    setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const toggleExpand = (key: string) => {
+    setExpandedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   const ask = async (d: HubDevice) => {
     try {
@@ -1166,6 +1200,55 @@ export function ThreadList({
     }
   };
 
+  const compactRow = (th: ThreadMeta, channelKey = "side_chats", pinned = false) => {
+    const isActive = th.id === active;
+    const displayTitle = th.id === "main" ? t(th.title) : cleanThreadTitle(th, channelKey) || t("New chat");
+    return (
+      <li
+        key={th.id}
+        className={cx(
+          "group flex items-center gap-1 rounded-lg px-2.5 py-1.5 transition-colors",
+          isActive ? "bg-surface-2 text-fg" : "text-fg/85 hover:bg-surface-2/55 hover:text-fg",
+        )}
+      >
+        <button type="button" onClick={() => onPick(th.id)} className="min-w-0 flex-1 text-left">
+          <div className={cx("flex items-center gap-1.5 truncate text-[13px] leading-snug", isActive ? "font-medium" : "font-normal")}>
+            {pinned ? (
+              <Cpu size={13} className="shrink-0 text-fg/55" />
+            ) : th.device ? (
+              <span className="shrink-0 text-accent">{kindOf(th.device) === "computer" ? <Monitor size={13} /> : <Smartphone size={13} />}</span>
+            ) : th.remote_from ? (
+              <MonitorSmartphone size={13} className="shrink-0 text-muted" />
+            ) : null}
+            <span className="truncate">{displayTitle}</span>
+            {th.busy && <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-amber-400" />}
+          </div>
+          <div className="mt-0.5 truncate text-[11px] leading-tight text-muted/80">
+            {t("{n} events", { n: th.events })}{th.queued ? ` · ${t("{n} queued", { n: th.queued })}` : ""} · {timeShort(th.updated_at)}
+          </div>
+        </button>
+        <button
+          type="button"
+          aria-label={t("Clear")}
+          onClick={() => void clear(th.id)}
+          className="shrink-0 rounded-md p-1 text-muted opacity-0 transition hover:bg-surface-2 hover:text-fg focus:opacity-100 group-hover:opacity-100"
+        >
+          <X size={13} />
+        </button>
+        {th.id !== "main" && (
+          <button
+            type="button"
+            aria-label={t("Delete")}
+            onClick={() => void remove(th.id)}
+            className="shrink-0 rounded-md p-1 text-muted opacity-0 transition hover:bg-surface-2 hover:text-rose-500 focus:opacity-100 group-hover:opacity-100"
+          >
+            <Trash2 size={13} />
+          </button>
+        )}
+      </li>
+    );
+  };
+
   const row = (th: ThreadMeta) => (
           <li key={th.id} className={cx("group flex items-center gap-2 px-3", compact ? "py-2 rounded-xl hover:bg-surface-2/60" : "py-2.5", th.id === active && "bg-surface-2/60")}>
             <button type="button" onClick={() => onPick(th.id)} className="flex-1 text-left min-w-0">
@@ -1198,27 +1281,86 @@ export function ThreadList({
           </li>
   );
   const listCls = cx("divide-y divide-border overflow-hidden", compact ? "rounded-xl" : "rounded-2xl border border-border");
-  const heading = "px-3 pb-1 pt-3 text-[11.5px] font-semibold uppercase tracking-wide text-muted";
+  const heading = "px-2.5 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wider text-muted/85";
 
   return (
     <div>
       {grouped ? (
         <>
           <div className={heading}>{t("Main chat")}</div>
-          <ul className={listCls}>{threads.filter((th) => th.id === "main").map(row)}</ul>
+          <ul className="space-y-0.5">{threads.filter((th) => th.id === "main").map((th) => compactRow(th))}</ul>
+
           <div className={cx(heading, "flex items-center justify-between pr-1")}>
             <span>{t("Side chats")}</span>
             <button
               type="button"
               aria-label={t("New side chat")}
               onClick={() => newInput.current?.focus()}
-              className="flex h-6 w-6 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg"
+              className="flex h-6 w-6 items-center justify-center rounded-full text-muted transition hover:bg-surface-2 hover:text-fg"
             >
-              <Plus size={15} />
+              <Plus size={14} />
             </button>
           </div>
-          <ul className={listCls}>{threads.filter((th) => th.id !== "main").map(row)}</ul>
-          {threads.every((th) => th.id === "main") && <p className="px-3 py-2 text-[12px] text-muted">{t("A side chat keeps one topic apart from the rest.")}</p>}
+
+          {pinnedSystem.length > 0 && (
+            <ul className="mb-1.5 space-y-0.5">
+              {pinnedSystem.map((th) => compactRow(th, "system", true))}
+            </ul>
+          )}
+
+          {groups.length > 0 ? (
+            <div className="space-y-1.5">
+              {groups.map((group) => {
+                const isCollapsed = Boolean(collapsedGroups[group.key]);
+                const isExpanded = Boolean(expandedGroups[group.key]);
+                const hasMore = group.items.length > DEFAULT_VISIBLE_PER_GROUP;
+                const visibleItems = isExpanded ? group.items : group.items.slice(0, DEFAULT_VISIBLE_PER_GROUP);
+                const hiddenCount = group.items.length - DEFAULT_VISIBLE_PER_GROUP;
+                return (
+                  <div key={group.key}>
+                    <button
+                      type="button"
+                      onClick={() => toggleCollapse(group.key)}
+                      aria-expanded={!isCollapsed}
+                      className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left transition-colors hover:bg-surface-2/50"
+                    >
+                      {channelIcon(group.key)}
+                      <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-fg/75">
+                        {group.label}
+                      </span>
+                      <span className="rounded-full bg-surface-2/80 px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums text-muted">
+                        {group.items.length}
+                      </span>
+                      <ChevronDown
+                        size={13}
+                        className={cx("shrink-0 text-muted/70 transition-transform duration-150", isCollapsed && "-rotate-90")}
+                      />
+                    </button>
+                    {!isCollapsed && (
+                      <div className="mt-0.5 space-y-0.5">
+                        <ul className="space-y-0.5">
+                          {visibleItems.map((th) => compactRow(th, group.key))}
+                        </ul>
+                        {hasMore && (
+                          <button
+                            type="button"
+                            onClick={() => toggleExpand(group.key)}
+                            className="flex w-full items-center rounded-lg px-2.5 py-1 text-left text-[11.5px] font-medium text-muted transition-colors hover:bg-surface-2/50 hover:text-fg"
+                          >
+                            {isExpanded ? "Show less" : `Show more (${hiddenCount})`}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            pinnedSystem.length === 0 && (
+              <p className="px-2.5 py-2 text-[12px] text-muted">{t("A side chat keeps one topic apart from the rest.")}</p>
+            )
+          )}
         </>
       ) : (
         <ul className={listCls}>{threads.map(row)}</ul>

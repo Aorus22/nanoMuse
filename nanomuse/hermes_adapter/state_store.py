@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,6 +13,110 @@ from nanomuse.logger import logger
 from nanomuse.server.events import now_iso
 
 _EXCLUDED_SOURCES = ("tool", "kanban")
+
+_CHANNEL_ALIASES: dict[str, str] = {
+    "side": "side_chats",
+    "side_chat": "side_chats",
+    "side_chats": "side_chats",
+    "web": "side_chats",
+    "tui": "side_chats",
+    "hermes": "side_chats",
+    "app": "side_chats",
+    "nanomuse": "side_chats",
+    "direct": "side_chats",
+    "chat": "side_chats",
+    "local": "side_chats",
+    "telegram": "telegram",
+    "tg": "telegram",
+    "cron": "cron",
+    "cronjob": "cron",
+    "cron_job": "cron",
+    "schedule": "cron",
+    "scheduled": "cron",
+    "discord": "discord",
+    "whatsapp": "whatsapp",
+    "wa": "whatsapp",
+    "cli": "cli",
+    "terminal": "cli",
+    "shell": "cli",
+    "slack": "slack",
+    "signal": "signal",
+    "email": "email",
+    "mail": "email",
+    "matrix": "matrix",
+    "system": "system",
+}
+
+_GENERIC_SOURCES = {"", "hermes", "unknown", "default", "web", "tui", "app", "nanomuse", "direct", "chat", "local"}
+_BRACKET_PREFIX_RE = re.compile(r"^\s*\[([a-zA-Z0-9_-]+)\]")
+_COLON_PREFIX_RE = re.compile(r"^\s*([a-zA-Z0-9_-]+)\s*[:·]")
+
+
+def _normalize_token(raw: str) -> str:
+    return re.sub(r"[^a-z0-9_-]+", "_", raw.strip().lower()).strip("_")
+
+
+def detect_session_channel(
+    source: str | None,
+    title: str | None = "",
+    session_id: str | None = "",
+) -> str:
+    """Resolve a canonical channel key from Hermes session metadata with prefix/format fallbacks."""
+    src_norm = _normalize_token(source or "")
+    title_str = (title or "").strip()
+    title_lower = title_str.lower()
+    sid_lower = (session_id or "").strip().lower()
+
+    if title_lower in {"system", "[system]"} or sid_lower in {"system", "h_system"}:
+        return "system"
+
+    # Explicit non-generic source takes priority
+    if src_norm and src_norm not in _GENERIC_SOURCES:
+        return _CHANNEL_ALIASES.get(src_norm, src_norm)
+
+    # Fallback 1: bracket prefix in title, e.g. "[cron] Morning Brief", "[telegram] Alice"
+    m_bracket = _BRACKET_PREFIX_RE.match(title_str)
+    if m_bracket:
+        tok = _normalize_token(m_bracket.group(1))
+        if tok in _CHANNEL_ALIASES:
+            return _CHANNEL_ALIASES[tok]
+        if tok:
+            return tok
+
+    # Fallback 2: colon/dot prefix in title, e.g. "telegram · 1234", "cron: daily"
+    m_colon = _COLON_PREFIX_RE.match(title_str)
+    if m_colon:
+        tok = _normalize_token(m_colon.group(1))
+        if tok in _CHANNEL_ALIASES and _CHANNEL_ALIASES[tok] != "side_chats":
+            return _CHANNEL_ALIASES[tok]
+
+    # Fallback 3: session_id or title prefix heuristics
+    for prefix, chan in (
+        ("cron", "cron"),
+        ("telegram", "telegram"),
+        ("tg_", "telegram"),
+        ("tg:", "telegram"),
+        ("discord", "discord"),
+        ("whatsapp", "whatsapp"),
+        ("wa_", "whatsapp"),
+        ("wa:", "whatsapp"),
+        ("cli_", "cli"),
+        ("cli:", "cli"),
+        ("slack", "slack"),
+        ("signal", "signal"),
+        ("matrix", "matrix"),
+    ):
+        if sid_lower.startswith(prefix) or sid_lower.startswith(f"h_{prefix}"):
+            return chan
+        if title_lower.startswith(prefix) and (
+            len(title_lower) == len(prefix)
+            or title_lower[len(prefix)] in {" ", ":", "-", "_", "/", "·"}
+        ):
+            return chan
+
+    if src_norm:
+        return _CHANNEL_ALIASES.get(src_norm, src_norm)
+    return "side_chats"
 
 
 def _ts_iso(val: Any) -> str:
@@ -82,8 +187,10 @@ class HermesStateStore:
             out: list[dict[str, Any]] = []
             for r in rows:
                 sid = str(r["id"])
-                source = str(r["source"] or "hermes")
+                raw_source = str(r["source"] or "").strip()
                 title = str(r["title"] or r["display_name"] or "").strip()
+                channel = detect_session_channel(raw_source, title=title, session_id=sid)
+                source = raw_source or ("hermes" if channel == "side_chats" else channel)
                 if not title:
                     title = f"{source} · {sid[:12]}"
                 created = _ts_iso(r["started_at"])
@@ -91,6 +198,7 @@ class HermesStateStore:
                 out.append({
                     "id": sid,
                     "source": source,
+                    "channel": channel,
                     "title": title,
                     "created_at": created,
                     "updated_at": updated,

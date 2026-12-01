@@ -319,3 +319,71 @@ def test_hermes_feed_posts_bridge_crud(tmp_path: Path):
     assert fb.feed_posts()["posts"] == []
 
 
+def test_session_channel_detection_and_thread_meta(tmp_path: Path):
+    from nanomuse.config import Settings
+    from nanomuse.hermes_adapter.service import HermesMuseService
+    from nanomuse.hermes_adapter.state_store import HermesStateStore, detect_session_channel
+
+    assert detect_session_channel("telegram", "Alice") == "telegram"
+    assert detect_session_channel("cron", "Morning Brief") == "cron"
+    assert detect_session_channel("web", "Brainstorm") == "side_chats"
+    assert detect_session_channel("", "[cron] Disk Check") == "cron"
+    assert detect_session_channel(None, "telegram · 123456") == "telegram"
+    assert detect_session_channel("", "Discord · general") == "discord"
+    assert detect_session_channel("", "System") == "system"
+
+    db = tmp_path / "state.db"
+    con = sqlite3.connect(db)
+    con.execute(
+        "CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, title TEXT, display_name TEXT, "
+        "started_at REAL, ended_at REAL, last_activity_at REAL, message_count INTEGER, model TEXT, archived INTEGER)"
+    )
+    con.execute(
+        "CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, role TEXT, "
+        "content TEXT, tool_call_id TEXT, tool_calls TEXT, tool_name TEXT, timestamp REAL, "
+        "reasoning TEXT, reasoning_content TEXT)"
+    )
+    con.executemany(
+        "INSERT INTO sessions VALUES (?, ?, ?, NULL, ?, ?, ?, 2, 'gpt', 0)",
+        [
+            ("s_main", "web", "Main Chat", 1700000100, 1700000500, 1700000500),
+            ("s_tg", "telegram", "Alice", 1700000100, 1700000400, 1700000400),
+            ("s_cron", "", "[cron] Daily Digest", 1700000100, 1700000300, 1700000300),
+            ("s_sys", "", "System", 1700000100, 1700000200, 1700000200),
+        ],
+    )
+    con.commit()
+    con.close()
+
+    store = HermesStateStore(tmp_path)
+    sessions = {s["id"]: s for s in store.list_sessions(limit=20)}
+    assert sessions["s_main"]["channel"] == "side_chats"
+    assert sessions["s_tg"]["channel"] == "telegram"
+    assert sessions["s_tg"]["source"] == "telegram"
+    assert sessions["s_cron"]["channel"] == "cron"
+    assert sessions["s_cron"]["source"] == "cron"
+    assert sessions["s_sys"]["channel"] == "system"
+
+    settings = Settings()
+    settings.data_dir = tmp_path / "data"
+    svc = HermesMuseService(
+        settings,
+        client=FakeHermesClient(),
+        client_config=HermesClientConfig(hermes_home=tmp_path, transport="stdio"),
+    )
+    metas = {m["id"]: m for m in (t.meta() for t in svc.visible_threads())}
+    assert metas["main"]["channel"] == "side_chats"
+    assert metas["main"]["source"] == "web"
+    assert metas["h_s_tg"]["channel"] == "telegram"
+    assert metas["h_s_tg"]["source"] == "telegram"
+    assert metas["h_s_cron"]["channel"] == "cron"
+    assert metas["h_s_cron"]["source"] == "cron"
+    assert metas["h_s_cron"]["title"] == "[cron] Daily Digest"
+    assert metas["h_s_sys"]["channel"] == "system"
+
+    created = svc.create_thread("New Side Topic").meta()
+    assert created["channel"] == "side_chats"
+    assert created["source"] == "web"
+
+
+

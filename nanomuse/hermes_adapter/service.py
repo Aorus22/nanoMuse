@@ -18,7 +18,7 @@ from nanomuse.hermes_adapter.goals_cron import HermesGoalsCronBridge
 from nanomuse.hermes_adapter.memory import HermesMemoryBridge
 from nanomuse.hermes_adapter.sessions import HermesSessionBridge
 from nanomuse.hermes_adapter.skills import HermesSkillsBridge
-from nanomuse.hermes_adapter.state_store import HermesStateStore
+from nanomuse.hermes_adapter.state_store import HermesStateStore, detect_session_channel
 from nanomuse.llm.base import BaseLLM
 from nanomuse.logger import logger
 from nanomuse.server.events import MAIN_THREAD, Timeline, now_iso
@@ -102,9 +102,19 @@ class HermesMuseService(MuseService):
         for idx, sess in enumerate(remote):
             stored_sid = sess["id"]
             tid = MAIN_THREAD if idx == 0 else f"h_{stored_sid}"
-            source = sess["source"]
-            raw_title = sess["title"]
-            title = raw_title if source in {"tui", "web", "hermes"} else f"[{source}] {raw_title}"
+            source = str(sess.get("source") or "").strip()
+            raw_title = str(sess.get("title") or "").strip()
+            channel = str(sess.get("channel") or "").strip() or detect_session_channel(
+                source, title=raw_title, session_id=stored_sid
+            )
+            effective_source = source or ("hermes" if channel == "side_chats" else channel)
+            prefix_tag = f"[{effective_source}]"
+            if effective_source in {"tui", "web", "hermes"} or channel in {"side_chats", "system"}:
+                title = raw_title
+            elif raw_title.lower().startswith(prefix_tag.lower()):
+                title = raw_title
+            else:
+                title = f"{prefix_tag} {raw_title}"
             self.hermes_sessions.bind_stored_session(tid, stored_sid)
 
             existing = self.threads.get(tid)
@@ -120,6 +130,9 @@ class HermesMuseService(MuseService):
                     thread.title = raw_title
                 thread.updated_at = sess["updated_at"]
 
+            thread.source = effective_source
+            thread.channel = channel
+
             if tid not in self._hydrated_threads:
                 events = self.hermes_state.load_events(stored_sid, tid, limit=300)
                 if events:
@@ -127,9 +140,22 @@ class HermesMuseService(MuseService):
                     thread.timeline._index = {e["id"]: e for e in events}
                 self._hydrated_threads.add(tid)
 
+    def create_thread(self, title: str = "New chat") -> Thread:
+        thread = super().create_thread(title)
+        if not thread.source:
+            thread.source = "web"
+        if not thread.channel:
+            thread.channel = detect_session_channel(thread.source, title=thread.title, session_id=thread.id)
+        return thread
+
     def visible_threads(self) -> list[Thread]:
         self._sync_hermes_threads(initial=False)
         threads = list(self.threads.values())
+        for t in threads:
+            if not t.channel:
+                t.channel = detect_session_channel(t.source, title=t.title, session_id=t.id)
+            if not t.source:
+                t.source = "hermes" if t.channel == "side_chats" else t.channel
         threads.sort(key=lambda t: (0 if t.id == MAIN_THREAD else 1, t.updated_at), reverse=False)
         main = [t for t in threads if t.id == MAIN_THREAD]
         others = sorted(
