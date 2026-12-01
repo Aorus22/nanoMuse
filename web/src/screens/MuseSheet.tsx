@@ -950,17 +950,124 @@ function useActivity(open: boolean): [ActivityData | null, () => Promise<void>, 
 
 function ActivityView({ open }: { open: boolean }) {
   const [data, load, error] = useActivity(open);
-  const { state } = useStore();
+  const { state, openThread } = useStore();
   const t = useT();
   const name = state.profile?.name ?? "nanoMuse";
+  const [selectedTurn, setSelectedTurn] = useState<NonNullable<ActivityData["turns"]>[number] | null>(null);
+  const [expandedStepId, setExpandedStepId] = useState<string | null>(null);
+  const turns = data?.turns ?? [];
   const calls = (data?.audit ?? []).filter((e) => e.event === "tool_call");
   const entries = (data?.audit ?? []).filter((e) => e.event === "tool_call" || e.event === "sentinel_review").reverse();
   const gui = calls.filter((e) => e.channel === "gui").length;
+
+  useEffect(() => {
+    if (!open) {
+      setSelectedTurn(null);
+      setExpandedStepId(null);
+    }
+  }, [open]);
+
+  if (selectedTurn) {
+    const isCompleted = selectedTurn.status !== "running";
+    return (
+      <div className="pb-3 space-y-3">
+        <button
+          type="button"
+          onClick={() => {
+            setSelectedTurn(null);
+            setExpandedStepId(null);
+          }}
+          className="text-[12.5px] font-medium text-accent hover:underline"
+        >
+          ← {t("Back")}
+        </button>
+        <div className="flex items-center justify-between">
+          <span
+            className={cx(
+              "rounded-md px-2.5 py-0.5 text-[12px] font-medium",
+              isCompleted ? "bg-emerald-500/15 text-emerald-400" : "bg-sky-500/15 text-sky-400",
+            )}
+          >
+            {isCompleted ? t("Completed") : t("Running")}
+          </span>
+          {selectedTurn.ts && <span className="text-[12px] text-muted">{timeShort(selectedTurn.ts)}</span>}
+        </div>
+        <h3 className="text-[18px] font-semibold leading-snug text-fg">{selectedTurn.title}</h3>
+        {selectedTurn.subtitle && <p className="text-[13.5px] text-fg/85">{selectedTurn.subtitle}</p>}
+        {selectedTurn.reply && selectedTurn.reply !== selectedTurn.subtitle && (
+          <p className="border-t border-border/60 pt-3 text-[13px] leading-relaxed text-muted whitespace-pre-wrap">
+            {selectedTurn.reply}
+          </p>
+        )}
+        {selectedTurn.steps.length > 0 && (
+          <div className="pt-2">
+            <div className="mb-2 text-[11.5px] font-semibold uppercase tracking-wider text-fg">
+              {selectedTurn.session_title || "MAIN"}
+            </div>
+            <ul className="space-y-1.5">
+              {selectedTurn.steps.map((step, idx) => {
+                const sid = step.id || `${idx}`;
+                const expanded = expandedStepId === sid;
+                const argsText = step.args && Object.keys(step.args).length > 0 ? JSON.stringify(step.args, null, 2) : "";
+                return (
+                  <li key={sid} className="rounded-xl border border-border/50 bg-surface-2/40">
+                    <button
+                      type="button"
+                      onClick={() => setExpandedStepId(expanded ? null : sid)}
+                      className="flex w-full items-start gap-2.5 px-3 py-2.5 text-left hover:bg-surface-2/70 rounded-xl"
+                    >
+                      <Check size={15} className="mt-0.5 shrink-0 text-emerald-500" />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13.5px] font-medium text-fg break-words">{step.title || step.tool}</div>
+                        {step.summary && step.summary !== step.title && (
+                          <div className="mt-0.5 text-[12px] text-muted line-clamp-2">{step.summary}</div>
+                        )}
+                      </div>
+                      <span className="text-[11px] text-muted shrink-0">{expanded ? "▲" : "▼"}</span>
+                    </button>
+                    {expanded && (
+                      <div className="border-t border-border/50 px-3 py-2.5 space-y-2 text-[12px]">
+                        <div className="text-muted">
+                          <span className="font-semibold text-fg/80">{step.tool}</span> · {step.status || "ok"}
+                        </div>
+                        {argsText && (
+                          <pre className="max-h-40 overflow-auto rounded-lg bg-bg/70 p-2 font-mono text-[11px] text-muted whitespace-pre-wrap break-all">
+                            {argsText}
+                          </pre>
+                        )}
+                        {step.output && (
+                          <pre className="max-h-56 overflow-auto rounded-lg bg-bg/70 p-2 font-mono text-[11px] text-fg/90 whitespace-pre-wrap break-words">
+                            {step.output}
+                          </pre>
+                        )}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+        {selectedTurn.thread_id && (
+          <button
+            type="button"
+            onClick={() => openThread(selectedTurn.thread_id!)}
+            className="mt-2 w-full rounded-xl border border-border py-2 text-[13px] font-medium text-fg hover:bg-surface-2"
+          >
+            {t("Open conversation")}
+          </button>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="pb-2">
-      <p className="text-[12.5px] text-muted mb-2">
-        {t("Every tool call goes through the Sentinel and is written to the audit log, including the ones it refused.")}
-      </p>
+      {turns.length === 0 && (
+        <p className="text-[12.5px] text-muted mb-2">
+          {t("Every tool call goes through the Sentinel and is written to the audit log, including the ones it refused.")}
+        </p>
+      )}
       {gui > 0 && (
         <p className="text-[12.5px] text-muted mb-2">
           {t("On the phone's screen: {gui} of {total} steps ({pct}%). The screen is the last resort; a skill, a fetch or the browser comes first.", {
@@ -976,16 +1083,42 @@ function ActivityView({ open }: { open: boolean }) {
           <Loader2 className="animate-spin" size={20} />
         </div>
       )}
-      {data && entries.length === 0 && (
+      {data && turns.length === 0 && entries.length === 0 && (
         <div className="py-8 text-center text-muted text-[14px]">{t("Nothing yet today. What you ask for and what {name} does about it shows up here.", { name })}</div>
       )}
-      <ul className="space-y-1.5">
-        {entries.map((e, i) => (
-          e.event === "sentinel_review"
-            ? <SentinelReviewRow key={`${e.ts}-${i}`} entry={e} />
-            : <AuditRow key={`${e.ts}-${i}`} entry={e} />
-        ))}
-      </ul>
+      {turns.length > 0 ? (
+        <ul className="space-y-2">
+          {turns.map((turn) => (
+            <li key={turn.id}>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedTurn(turn);
+                  setExpandedStepId(null);
+                }}
+                className="flex w-full items-start gap-3 rounded-2xl border border-border/60 bg-surface-2/40 p-3 text-left transition hover:bg-surface-2"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="text-[14.5px] font-medium text-fg line-clamp-2">{turn.title}</div>
+                  {turn.subtitle && <div className="mt-0.5 text-[12.5px] text-muted line-clamp-2">{turn.subtitle}</div>}
+                  <div className="mt-1 text-[11.5px] text-muted">
+                    {turn.ts ? timeShort(turn.ts) : ""}
+                    {turn.steps.length > 0 ? ` · ${turn.steps.length} tools` : ""}
+                  </div>
+                </div>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <ul className="space-y-1.5">
+          {entries.map((e, i) => (
+            e.event === "sentinel_review"
+              ? <SentinelReviewRow key={`${e.ts}-${i}`} entry={e} />
+              : <AuditRow key={`${e.ts}-${i}`} entry={e} />
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

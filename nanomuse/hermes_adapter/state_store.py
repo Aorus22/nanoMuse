@@ -399,7 +399,8 @@ class HermesStateStore:
                             if str(t.get("output") or "").strip()
                             else str(t.get("summary") or "")
                         )[:240],
-                        "output": str(t.get("output") or "")[:500],
+                        "args": t.get("args") if isinstance(t.get("args"), dict) else {},
+                        "output": str(t.get("output") or "")[:2000],
                         "status": str(t.get("status") or "ok"),
                     }
                     for t in cur_tools

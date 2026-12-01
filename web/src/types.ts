@@ -1366,10 +1366,36 @@ export interface AuditEntry {
   [key: string]: unknown;
 }
 
+export interface ActivityTurnStep {
+  id: string;
+  call_id?: string;
+  ts: string;
+  tool: string;
+  title: string;
+  summary: string;
+  args?: Record<string, unknown>;
+  output?: string;
+  status?: string;
+}
+
+export interface ActivityTurn {
+  id: string;
+  ts: string;
+  thread_id?: string;
+  session_title?: string;
+  title: string;
+  subtitle?: string;
+  reply?: string;
+  status?: string;
+  category?: string;
+  steps: ActivityTurnStep[];
+}
+
 export interface ActivityData {
   audit: AuditEntry[];
   grants: Grant[];
   tainted: boolean;
+  turns?: ActivityTurn[];
 }
 
 /** One entry of the Feed: something that happened without you asking. */

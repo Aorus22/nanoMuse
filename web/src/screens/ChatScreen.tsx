@@ -350,7 +350,13 @@ export function ChatScreen() {
       <AllowanceHeadsUp />
       <Composer
         name={name}
-        busy={!!thread?.busy && pendingApprovals === 0}
+        busy={
+          (!!thread?.busy ||
+            (status.state === "working" && (!status.thread || status.thread === activeThread)) ||
+            !!stream ||
+            events.some((e) => e.type === "tool" && e.status === "running")) &&
+          pendingApprovals === 0
+        }
         waiting={events.some((e) => e.type === "question" && e.status === "pending")}
         onStop={stopActive}
         onSend={(text, files) =>

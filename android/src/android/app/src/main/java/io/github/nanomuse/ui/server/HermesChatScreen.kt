@@ -1,6 +1,11 @@
 package io.github.nanomuse.ui.server
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -221,9 +226,13 @@ fun HermesChatScreen(
                             },
                         )
                     }
-                    if (stream != null) {
+                    if (stream != null && (stream.text.isNotBlank() || stream.reasoning.isNotBlank())) {
                         item(key = "stream:${stream.id}") {
                             HermesStreamingBubble(stream = stream)
+                        }
+                    } else if (state.isActiveThreadWorking && pendingCount == 0) {
+                        item(key = "typing_indicator") {
+                            HermesTypingIndicatorBubble()
                         }
                     }
                 }
@@ -579,19 +588,50 @@ private fun HermesStreamingBubble(stream: HermesStream) {
                 if (stream.text.isNotBlank()) {
                     Markdown(content = stream.text)
                 } else {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                        Text(
-                            text = stringResource(R.string.nm_server_thinking),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = ChatColors.secondaryText,
-                        )
-                    }
+                    TypingDotsRow()
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun HermesTypingIndicatorBubble() {
+    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+        Surface(
+            color = MuseTones.bubble,
+            shape = RoundedCornerShape(20.dp, 20.dp, 20.dp, 6.dp),
+        ) {
+            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                TypingDotsRow()
+            }
+        }
+    }
+}
+
+@Composable
+private fun TypingDotsRow() {
+    val transition = rememberInfiniteTransition(label = "typingDots")
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for (i in 0 until 3) {
+            val alpha by transition.animateFloat(
+                initialValue = 0.28f,
+                targetValue = 0.92f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 520, delayMillis = i * 160),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "dot$i",
+            )
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(ChatColors.secondaryText.copy(alpha = alpha)),
+            )
         }
     }
 }

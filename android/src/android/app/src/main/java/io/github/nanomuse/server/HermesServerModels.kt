@@ -410,6 +410,7 @@ data class HermesActivityToolCall(
     val tool: String = "tool",
     val title: String = "",
     val summary: String = "",
+    val argsJson: String = "",
     val output: String = "",
     val status: HermesToolStatus = HermesToolStatus.OK,
 ) {
@@ -421,6 +422,8 @@ data class HermesActivityToolCall(
             if (id.isBlank()) return null
             val tool = obj.optString("tool", "tool").ifBlank { "tool" }
             val title = obj.optString("title", "").ifBlank { tool }
+            val argsObj = obj.optJSONObject("args")
+            val argsStr = if (argsObj != null && argsObj.length() > 0) argsObj.toString(2) else ""
             return HermesActivityToolCall(
                 id = id,
                 callId = obj.optString("call_id", ""),
@@ -430,6 +433,7 @@ data class HermesActivityToolCall(
                 tool = tool,
                 title = title,
                 summary = obj.optString("summary", ""),
+                argsJson = argsStr,
                 output = obj.optString("output", ""),
                 status = HermesToolStatus.from(obj.optString("status", "ok")),
             )
@@ -457,6 +461,7 @@ data class HermesActivityToolCall(
                 tool = ev.tool,
                 title = title,
                 summary = summary,
+                argsJson = ev.argsJson,
                 output = ev.output.ifBlank { ev.error },
                 status = ev.status,
             )

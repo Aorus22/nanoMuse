@@ -2,6 +2,7 @@ package io.github.nanomuse.ui.profile
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +29,8 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Payments
@@ -859,41 +862,108 @@ private fun HermesTurnDetailContent(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(Modifier.height(12.dp))
-            turn.steps.forEach { step ->
-                Row(
+            var expandedStepKey by remember(turn.id) { mutableStateOf<String?>(null) }
+            turn.steps.forEachIndexed { idx, step ->
+                val stepKey = step.id.ifBlank { "$idx" }
+                val expanded = expandedStepKey == stepKey
+                Surface(
+                    color = if (expanded) MuseTones.fill.copy(alpha = 0.65f) else Color.Transparent,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 7.dp),
-                    verticalAlignment = Alignment.Top,
+                        .padding(vertical = 3.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { expandedStepKey = if (expanded) null else stepKey },
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = null,
-                        tint = Color(0xFF22C55E),
-                        modifier = Modifier
-                            .padding(top = 2.dp)
-                            .size(16.dp),
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = step.title.ifBlank { step.tool },
-                            fontSize = 14.5.sp,
-                            lineHeight = 20.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        val detail = step.summary.ifBlank { step.tool }
-                        if (detail.isNotBlank() && detail != step.title) {
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = detail,
-                                fontSize = 13.5.sp,
-                                lineHeight = 18.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
+                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = null,
+                                tint = Color(0xFF22C55E),
+                                modifier = Modifier
+                                    .padding(top = 2.dp)
+                                    .size(16.dp),
                             )
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = step.title.ifBlank { step.tool },
+                                    fontSize = 14.5.sp,
+                                    lineHeight = 20.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                val detail = step.summary.ifBlank { step.tool }
+                                if (detail.isNotBlank() && detail != step.title) {
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = detail,
+                                        fontSize = 13.5.sp,
+                                        lineHeight = 18.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = if (expanded) 10 else 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Icon(
+                                imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        AnimatedVisibility(visible = expanded) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 28.dp, top = 8.dp, end = 4.dp, bottom = 2.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = "${step.tool} · ${step.status.name.lowercase()}",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (step.argsJson.isNotBlank()) {
+                                    Surface(
+                                        color = MuseTones.canvas.copy(alpha = 0.7f),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text(
+                                            text = step.argsJson,
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 16.sp,
+                                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(8.dp),
+                                        )
+                                    }
+                                }
+                                if (step.output.isNotBlank()) {
+                                    Surface(
+                                        color = MuseTones.canvas.copy(alpha = 0.7f),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text(
+                                            text = step.output,
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 16.sp,
+                                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.padding(8.dp),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
